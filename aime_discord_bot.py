@@ -811,7 +811,7 @@ HELP_TEXT = (
     "`/flowpicks` ranked flow · `/signals` source liveness\n\n"
     "**🐳 Flow intel (instant, no AI)**\n"
     "`/contracts <ticker|company>` every contract seen across Firebase/flow/UW/scrapers/decipher · "
-    "`/intel <t>` one-screen · `/flow [t] [type: all/huge/unusual/repeated/weekly/etf/live/other/fg2/tape] [channel] [min/max premium] [days]` · `/tide` · `/hot` · `/gex <t>` · `/oi <t>` · `/voloi <t>` (vol + OI changes: Robinhood, OCC, flow) · `/analyze <t>` (data pack + separate Claude / Codex / Rallies.ai reads) · `/iv <t>` · "
+    "`/intel <t>` one-screen · `/flow [t] [type: all/huge/unusual/repeated/weekly/etf/live/other/fg2/tape] [channel] [min/max premium] [days]` · `/tide` · `/hot` · `/gex <t>` · `/oi <t>` · `/voloi <t>` (vol + OI changes: Robinhood, OCC, flow) · `/analyze <t>` (data pack + separate Claude / Codex / Grok / Rallies.ai reads) · `/iv <t>` · "
     "`/darkpool <t>` · `/uw <t>` · `/sweeps` · `/odte` · `/winners`\n\n"
     "**📈 Charts, vol & rotation (instant, no AI unless you pick the AI mode)**\n"
     "`/ta <symbol> [timeframe] [mode] [strike expiry option_type]` chart + computed read for stocks, crypto or an option contract · "
@@ -1070,10 +1070,10 @@ async def voloi_cmd(interaction: discord.Interaction, ticker: str, all_expiries:
 # MESSAGE PER AI MODEL (Claude, Codex, Rallies.ai), each posted as it finishes, then a tally of their stances.
 # The pack, prompts, lanes and output checks live in MissionCtrl pipeline/intel/analyze.py; a lane that cannot answer
 # says UNAVAILABLE with the reason (never another model under its name). Advisory only, no proven edge.
-ANALYZE_LANES = ("claude", "codex", "rallies")
+ANALYZE_LANES = ("claude", "codex", "grok", "rallies")
 
 
-@tree.command(name="analyze", description="Full read on a ticker: data pack, then separate Claude, Codex and Rallies.ai messages")
+@tree.command(name="analyze", description="Full read on a ticker: data pack, then separate Claude, Codex, Grok and Rallies.ai messages")
 @app_commands.describe(ticker="ticker symbol, e.g. SOXL")
 async def analyze_cmd(interaction: discord.Interaction, ticker: str):
     await interaction.response.defer(thinking=True)

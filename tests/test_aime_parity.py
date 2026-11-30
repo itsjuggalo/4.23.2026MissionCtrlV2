@@ -57,7 +57,7 @@ def test_analyze_command_posts_pack_then_one_message_per_model_then_tally():
     """Mike 2026-11-27: /analyze <ticker> = pipeline.intel.analyze pack, one message per AI lane, tally; in /help."""
     i = SRC.index('@tree.command(name="analyze"')
     body = SRC[i:SRC.index("@tree.command", i + 10)]
-    assert SRC.count('@tree.command(name="analyze"') == 1 and 'ANALYZE_LANES = ("claude", "codex", "rallies")' in SRC
+    assert SRC.count('@tree.command(name="analyze"') == 1 and 'ANALYZE_LANES = ("claude", "codex", "grok", "rallies")' in SRC
     assert '"pipeline.intel.analyze"' in body and '[ticker, "--pack"]' in body and 'startswith("PACK_DIR ")' in body
     assert '["--lane", name, "--dir", pack_dir]' in body and "asyncio.as_completed" in body      # each lane its own message
     assert '["--tally", "--dir", pack_dir]' in body and body.index("--lane") < body.index("--tally")
