@@ -1,31 +1,16 @@
 {
  "meta": {
   "schema_version": 2,
-  "generated_at": "2026-11-23T08:30:06-05:00",
+  "generated_at": "2026-11-30T08:30:06-05:00",
   "source": "astro_sky._build_cache (Swiss Ephemeris)",
   "timezone": "America/New_York",
   "code_hash": "fc8f83d18ad4",
-  "valid_until": "2026-11-30T08:30:06-05:00"
+  "valid_until": "2026-12-07T08:30:06-05:00"
  },
- "generated": "2026-11-23",
- "range_start": "2026-11-22",
- "range_end": "2027-12-27",
+ "generated": "2026-11-30",
+ "range_start": "2026-11-29",
+ "range_end": "2028-01-03",
  "lunations": [
-  {
-   "date_et": "2026-11-24T09:54-05:00",
-   "kind": "full",
-   "lon": 62.3362,
-   "sign": "Gemini",
-   "deg": 2,
-   "house": 11,
-   "natal_hits": [
-    {
-     "natal": "Mercury",
-     "aspect": "opposite",
-     "orb": 2.85
-    }
-   ]
-  },
   {
    "date_et": "2026-12-08T19:52-05:00",
    "kind": "new",
@@ -363,6 +348,15 @@
      "orb": 2.72
     }
    ]
+  },
+  {
+   "date_et": "2027-12-27T15:12-05:00",
+   "kind": "new",
+   "lon": 275.8381,
+   "sign": "Capricorn",
+   "deg": 5,
+   "house": 6,
+   "natal_hits": []
   }
  ],
  "eclipses": [
@@ -647,15 +641,6 @@
   }
  ],
  "ingresses": [
-  {
-   "date_et": "2026-11-25T18:37-05:00",
-   "body": "Mars",
-   "retro": false,
-   "lon": 150,
-   "sign": "Virgo",
-   "deg": 0,
-   "house": 2
-  },
   {
    "date_et": "2026-12-04T03:13-05:00",
    "body": "Venus",
@@ -1168,6 +1153,15 @@
    "sign": "Capricorn",
    "deg": 0,
    "house": 6
+  },
+  {
+   "date_et": "2028-01-03T11:02-05:00",
+   "body": "Mars",
+   "retro": false,
+   "lon": 300,
+   "sign": "Aquarius",
+   "deg": 0,
+   "house": 7
   }
  ],
  "mercury_rx": [
