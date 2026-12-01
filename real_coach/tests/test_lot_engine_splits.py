@@ -147,3 +147,21 @@ def test_rebuild_applies_the_fix_and_keeps_grades_even_when_qty_changes(tmp_path
     L.rebuild(con, splits_for=splits({"BBB": [("2024-06-03", 1, 10)]}))
     r = con.execute("SELECT qty, pnl_pct, pnl_pct_presplit, qty_presplit, fwd_ret_30d, max_drawdown_pct, split_ratio FROM round_trips").fetchone()
     assert r[0] == pytest.approx(40.0) and r[1] == 60.0 and r[2] == 1500.0 and r[3] == 4.0 and r[4:6] == (31.2, -12) and r[6] == pytest.approx(0.1)
+
+
+def test_a_renamed_ticker_reads_its_splits_under_the_successor(monkeypatch):
+    """CCIV has no Yahoo chart (it trades as LCID): the lookup asks for the successor, never 404s into UNCHECKED."""
+    import io, json as _json
+    from real_coach.fills import lot_engine as L
+    asked = []
+
+    def fake_open(req, timeout=10):
+        asked.append(req.full_url)
+        body = {"chart": {"result": [{"events": {"splits": {"1756819800": {"date": 1756819800, "numerator": 1, "denominator": 10}}}}]}}
+        return io.BytesIO(_json.dumps(body).encode())
+
+    monkeypatch.setattr(L.urllib.request, "urlopen", fake_open)
+    L._SPLIT_CACHE.pop("CCIV", None)
+    out = L.yahoo_splits("CCIV")
+    assert "/chart/LCID?" in asked[0] and len(out) == 1 and out[0][1:3] == (1.0, 10.0)
+    L._SPLIT_CACHE.pop("CCIV", None)

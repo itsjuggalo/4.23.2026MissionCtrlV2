@@ -42,6 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from real_coach.fills import db  # noqa: E402
+from real_coach import symbols as symmod  # noqa: E402
 
 BASIS_OUT = Path.home() / "portfolio" / "crypto_cost_basis.json"
 BOOK = Path.home() / "portfolio" / "unified_book.json"
@@ -87,7 +88,8 @@ def yahoo_splits(symbol: str) -> list[tuple[float, float, float, str]]:
     """[(ts_ms, numerator, denominator, ET date)] oldest first. Raises on any failure (the caller marks UNCHECKED)."""
     if symbol in _SPLIT_CACHE:
         return _SPLIT_CACHE[symbol]
-    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + symbol.replace(".", "-") +
+    ysym = symmod.RENAMED.get(symbol, symbol)      # a renamed ticker's splits live under its successor
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + ysym.replace(".", "-") +
            "?range=max&interval=1mo&events=split")
     last_err: Exception | None = None
     for _ in range(2):
@@ -299,6 +301,10 @@ def plan_split_fix(con, splits_for=yahoo_splits) -> dict:
         stored_by_sig[sig(r)].append(r)
     changes, review = [], []
     have = Counter(sig(r) for r in stored)
+    # Already rebuilt on one share basis: the stored table IS the split-aware run. Nothing to fix, nothing to review.
+    if len(new) == len(stored) and Counter(sig(t) for t in new) == have:
+        return {"changes": [], "review": [], "unchecked": unchecked, "replay_match": len(stored), "stored_rows": len(stored),
+                "replayed_rows": len(new), "rebuild_rows": len(new), "current": True}
     matched = sum(min(c, have.get(k, 0)) for k, c in Counter(sig(t) for t in old).items())
     by_old: dict[tuple, list] = defaultdict(list)
     by_new: dict[tuple, list] = defaultdict(list)
@@ -338,6 +344,13 @@ def format_plan(p: dict) -> str:
         L.append(f"id {c['id']:>5} {c['symbol']:<6} {str(c['entry_at'])[:10]} → {str(c['exit_at'])[:10]}  "
                  f"pnl_pct {c['old_pct']:+.2f}% → {c['new_pct']:+.2f}%  pnl_usd {c['old_usd']:+.2f} → {c['new_usd']:+.2f}  "
                  f"qty {c['old_qty']:g} → {c['new_qty']:g}  split ratio {c['split_ratio']:g} on {c['split_dates']}  [{c['split_source']}]")
+    if p.get("current"):
+        L.append(f"The stored table already matches the split-aware rebuild ({p['stored_rows']} of {p['rebuild_rows']} round-trips): "
+                 "nothing to fix.")
+        if p["unchecked"]:
+            L.append(f"UNCHECKED symbols (split data unreadable): {len(p['unchecked'])}")
+            L += [f"  {s}: {why}" for s, why in sorted(p["unchecked"].items())]
+        return "\n".join(L)
     L.append(f"{len(p['changes'])} stored round-trip(s) would change.")
     L.append(f"replay check: the no-split replay of the fills reproduces {p['replay_match']} of {p['stored_rows']} stored rows "
              f"({p['replayed_rows']} replayed).")

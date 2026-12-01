@@ -25,6 +25,10 @@ CG_ID = {
 # yfinance alias fixes (renames/quirks — Yahoo disambiguates dup tickers with numbers)
 YF_ALIAS = {"RNDR": "RENDER-USD", "UNI": "UNI7083-USD", "GRT": "GRT6719-USD"}
 
+# Stocks that trade under a new ticker: the old symbol has no Yahoo chart, so corporate-action lookups (splits) use the
+# successor. CCIV (Churchill Capital IV) became LCID (Lucid Group) on 2021-07-26.
+RENAMED = {"CCIV": "LCID"}
+
 CG_URL = "https://api.coingecko.com/api/v3/simple/price"
 
 
