@@ -48,7 +48,10 @@ CREATE TABLE IF NOT EXISTS round_trips(       -- closed trades — the bias-mini
   qty REAL, entry_px REAL, exit_px REAL, entry_at TEXT, exit_at TEXT,
   pnl_usd REAL, pnl_pct REAL, hold_days REAL,
   fwd_ret_30d REAL,          -- post-sale runup (sold-winners-early metric; graded later)
-  max_drawdown_pct REAL);    -- worst depth while held (holds-losers metric; graded later)
+  max_drawdown_pct REAL,     -- worst depth while held (holds-losers metric; graded later)
+  split_ratio REAL,          -- product of split ratios between entry and exit (NULL = no split)
+  split_dates TEXT, split_source TEXT,
+  pnl_pct_presplit REAL, pnl_usd_presplit REAL, qty_presplit REAL);  -- the values before the split fix
 CREATE TABLE IF NOT EXISTS profile_answers(   -- P2
   id INTEGER PRIMARY KEY, qid TEXT NOT NULL, channel TEXT,
   asked_at TEXT, answered_at TEXT, answer TEXT,
