@@ -247,3 +247,20 @@ def src_label(source: str, ts) -> str:
     return QC.src_label(source, ts) if QC else f"src {source} time n/a"
 
 
+
+
+def index_quote(sym: str) -> dict | None:
+    """Spot of a cash index (^VIX, ^GSPC, ^NDX) from quote.v1 — Robinhood's index feed first (DECISIONS R48, 2026-12-02).
+    {price, pct, as_of, source}; `source` names who answered ("Robinhood index" or "Yahoo (not Robinhood)"). None when quote.v1
+    gave no price. A Yahoo-sourced answer is returned labelled, never relabelled."""
+    if QC is None:
+        return None
+    try:
+        q = (QC.get_canonical_quotes([sym]) or [None])[0] or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if q.get("price") is None:
+        return None
+    prov = (q.get("source") or {}).get("provider")
+    return {"price": float(q["price"]), "pct": (q.get("change") or {}).get("pct"), "as_of": q.get("as_of"),
+            "source": "Robinhood index" if prov == "robinhood" else "Yahoo (not Robinhood)"}
