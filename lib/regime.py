@@ -49,7 +49,16 @@ def _compute() -> dict:
     except Exception:
         spy_slope = 0.0
 
-    vix_last, _ = _chg("^VIX")
+    vix_last = None
+    try:   # VIX: Robinhood's index first (DECISIONS R48); Yahoo ^VIX is the backup
+        import price_guard
+        rq = price_guard.index_quote("^VIX")
+        if rq and rq["source"] == "Robinhood index":
+            vix_last = rq["price"]
+    except Exception:
+        pass
+    if vix_last is None:
+        vix_last, _ = _chg("^VIX")
     _, btc_chg = _chg("BTC-USD")
 
     # ── classify ──

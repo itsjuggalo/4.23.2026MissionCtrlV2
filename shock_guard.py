@@ -145,9 +145,18 @@ def yahoo_last(symbol: str, interval: str = "5m", rng: str = "1d") -> list[float
 
 
 def check_vix() -> dict:
-    vix = yahoo_last("^VIX")
-    vix3m = yahoo_last("^VIX3M")
-    v = vix[-1] if vix else None
+    vix3m = yahoo_last("^VIX3M")           # VIX3M is not on Robinhood: Yahoo, not Robinhood
+    v = None
+    try:   # VIX itself: Robinhood's index first (DECISIONS R48); Yahoo ^VIX below is the backup
+        import price_guard
+        rq = price_guard.index_quote("^VIX")
+        if rq and rq["source"] == "Robinhood index":
+            v = rq["price"]
+    except Exception:
+        pass
+    if v is None:
+        vix = yahoo_last("^VIX")
+        v = vix[-1] if vix else None
     ratio = (v / vix3m[-1]) if (v and vix3m and vix3m[-1]) else None
     return {"vix": round(v, 2) if v else None,
             "backwardation": bool(ratio and ratio >= 1.0),
