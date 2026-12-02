@@ -578,7 +578,16 @@ def _close_tape():
         # audit 2026-10-22: name the source and the data time (the session the daily close belongs to)
         sess = df.index[-1]
         sess = sess.strftime("%m-%d") if hasattr(sess, "strftime") else str(sess)[5:10]
-        return " · ".join(out) + f" · Yahoo daily close (not Robinhood), session {sess} 16:00 ET"
+        yahoo = " · Yahoo daily close (not Robinhood), session {} 16:00 ET".format(sess)
+        # VIX: Robinhood's index first (DECISIONS R48); the rest of the tape stays Yahoo
+        import price_guard
+        v = price_guard.index_quote("^VIX")
+        if v and v["source"] == "Robinhood index":
+            pct = f" ({v['pct']:+.1f}%)" if isinstance(v.get("pct"), (int, float)) else ""
+            out[-1] = f"VIX {v['price']:.1f}{pct}"
+            return (" · ".join(out) + f" · SPY/QQQ/IWM: Yahoo daily close (not Robinhood), session {sess} 16:00 ET"
+                    f" · VIX: Robinhood index, data time {str(v['as_of'])[:16].replace('T', ' ')} ET")
+        return " · ".join(out) + yahoo
     except Exception:
         return None
 

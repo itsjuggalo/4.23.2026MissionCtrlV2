@@ -1047,6 +1047,12 @@ def _post_market_dashboard(channel_name: str) -> None:
             if df is None or len(df) < 2:
                 continue
             price = float(df["Close"].iloc[-1]); prev = float(df["Close"].iloc[-2])
+            rhq = None
+            if sym == "^VIX":   # VIX tile: Robinhood index first (R48); the sparkline stays Yahoo daily closes
+                import price_guard
+                rhq = price_guard.index_quote("^VIX")
+                if rhq and rhq["source"] == "Robinhood index" and isinstance(rhq.get("pct"), (int, float)):
+                    price = rhq["price"]; prev = price / (1 + rhq["pct"] / 100) if rhq["pct"] > -100 else prev
             tiles.append({"ticker": lbl, "price": price,
                           "chg": (price - prev) / prev * 100 if prev else 0.0,
                           "series": list(df["Close"].values[-20:])})

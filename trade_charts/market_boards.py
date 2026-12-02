@@ -66,6 +66,14 @@ def vix_term() -> str | None:
             h = yf.Ticker(t).history(period="5d")["Close"].dropna()
             if len(h): vals[lbl] = float(h.iloc[-1])
         except Exception: pass
+    # VIX: Robinhood's index first (R48); VIX9D / VIX3M / VIX6M are not on Robinhood and stay Yahoo
+    src_vix = "Yahoo (not Robinhood)"
+    try:
+        import price_guard
+        rq = price_guard.index_quote("^VIX")
+        if rq and rq["source"] == "Robinhood index":
+            vals["VIX"] = rq["price"]; src_vix = "Robinhood index"
+    except Exception: pass
     if len(vals) < 2: return None
     labels = [k for k in ["VIX9D", "VIX", "VIX3M", "VIX6M"] if k in vals]
     ys = [vals[k] for k in labels]
@@ -75,6 +83,7 @@ def vix_term() -> str | None:
     for x, y in zip(labels, ys): ax.text(x, y, f"  {y:.1f}", color="#c9d1d9", fontsize=10, va="bottom")
     regime = "BACKWARDATION → fear elevated (mean-revert plays)" if inverted else "CONTANGO → calm (momentum/flow-chasing)"
     ax.set_title(f"VIX Term Structure — {regime}", color="#e6edf3", loc="left", fontsize=12)
+    ax.text(0.0, -0.12, f"VIX: {src_vix} · VIX9D/3M/6M: Yahoo (not Robinhood)", transform=ax.transAxes, color="#8b949e", fontsize=8)
     ax.grid(color="#21262d", lw=0.5)
     p = str(OUT / "board_vix_term.png"); fig.savefig(p, dpi=120, bbox_inches="tight", facecolor=BG); plt.close(fig)
     return p
