@@ -24,6 +24,14 @@ SPY_MOVE = 1.5     # |intraday %| on SPY
 
 
 def quote(sym):
+    if sym == "^VIX":   # Robinhood's VIX index first (DECISIONS R48); Yahoo fast_info below is the backup
+        try:
+            import price_guard
+            rq = price_guard.index_quote(sym)
+            if rq and rq["source"] == "Robinhood index" and isinstance(rq.get("pct"), (int, float)):
+                return rq["price"], rq["pct"]
+        except Exception:
+            pass
     try:
         fi = yf.Ticker(sym).fast_info
         cur = float(fi.last_price)
