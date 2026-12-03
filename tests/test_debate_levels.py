@@ -41,10 +41,6 @@ class Levels(unittest.TestCase):
         with mock.patch.object(d, "run", return_value=(124, "timed out")):
             self.assertIn("levels validator unavailable", d.check_levels("x", LV, ""))
 
-    def test_rules_say_r32_not_r5(self):
-        self.assertIn("R32", d.RULES)
-        self.assertNotIn("No stop-loss, no price target", d.RULES)
-
 
 if __name__ == "__main__":
     unittest.main()

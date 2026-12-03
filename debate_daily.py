@@ -1,49 +1,30 @@
 #!/usr/bin/env python3
-"""Daily Claude-vs-Codex debates on Discord (Mike 2026-10-20). Advisory only — Mike decides and places every order.
+"""RETIRED 2026-12-03: the daily Claude-vs-Codex debates (Mike: "Remove the agent llm calls for agent debate and eod
+desk review"; MissionCtrl DECISIONS R52). Running this file posts nothing and calls no model; it exits 1 with a notice.
 
-  debate_daily.py --topic portfolio   # 16:45 ET → #agent-debate. Live RH + Coinbase holdings, read-only, in memory only
-  debate_daily.py --topic hot         # 16:50 ET → #hot-contract-picks. Today's hottest flow names, deep-dived
-  add --dry-run to print instead of posting.
+History: from 2026-10-20 it ran `--topic portfolio` 16:45 ET -> #agent-debate and `--topic hot` 16:50 ET ->
+#hot-contract-picks, two rounds per side (up to 8 LLM calls a day: Claude on the Claude plan, Codex through llm-route).
+Both cron lines are commented out. The prompt, the model calls and the posting loop are deleted from this file.
 
-Facts are built by Python from the connected sources (quote.v1, the intel query layer: flow.db, CBOE chains/GEX,
-FINRA dark pool, UW crier, Firebase, scraper streams) with source + as_of on every line. The models only interpret.
-Two rounds: each side writes its read, then answers the other. Each side's prompt is capped at MAX_FACTS chars.
-Claude runs on the Claude plan (LLM_ROUTE=claude), Codex on the ChatGPT plan (llm-route → codex, circuit breaker).
-If a side fails, its slot is posted as "skipped" with the reason — the other side still posts.
-Levels (DECISIONS R32): each name's computed levels.v1 menu goes into the facts; the models cite menu ids, and a
-validator redacts any price number on neither the menu nor the facts. No sizes, no caps. Portfolio holdings are never
-written to disk (global rule) — the validator gets its input on stdin.
+What is left is the deterministic fact builders (levels.v1 menus, contract moves since the first flow print, the
+pick_score.v1 factor menu, the hot-names facts) with their tests, in case a no-LLM card is ever wanted. They read only;
+nothing here sends. The live-holdings read (`portfolio_facts`) has no caller: no portfolio view exists (global rule).
 """
 from __future__ import annotations
 
-import argparse, concurrent.futures as cf, json, os, subprocess, sys, time, urllib.error, urllib.request
+import argparse, json, os, subprocess, sys, urllib.request
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 ET = ZoneInfo("America/New_York")
-SEC = Path.home() / ".openclaw/secrets"
 MC = "/AIWorkWSL/web/missionctrl"
 PY = str(Path.home() / ".venv/bin/python")
-LLM_ROUTE = str(Path.home() / "bin/llm-route")
-LOG_DIR = Path.home() / ".openclaw/data/debates"
 MAX_FACTS = 9000
-CHANNELS = {"portfolio": "1498788205544214619", "hot": None}  # hot: resolved by name below
-HOT_NAME = "hot-contract-picks"
+RETIRED = ("debate_daily is retired 2026-12-03 (MissionCtrl DECISIONS R52: no LLM calls for the agent debate). "
+           "Nothing was posted and no model was called.")
 INDEX_ETFS = {"SPY", "QQQ", "IWM", "DIA", "SPX", "XSP", "VIX", "TLT", "GLD", "SLV", "SMH", "SOXL", "TQQQ", "SQQQ"}
-
-RULES = """You are {who}, one side of a daily debate with {other}. Mike (a retail trader) reads it on Discord.
-Rules:
-- Advisory only. Mike makes every decision and places every order himself in Robinhood (stocks/options) or Coinbase (crypto).
-- Use ONLY the facts below. Every number you cite must appear in them, with its source/as-of. Never invent a price, level or date.
-- Levels (Mike's rule R32): an entry zone, take-profit or stop may ONLY come from the LEVEL MENU in the facts, cited by id (e.g. "TP1 NVDA:L7 231.49"). Any price on neither the menu nor the facts is redacted. Never a position size or a risk cap. Talk about what the evidence says, momentum, catalysts, what would change the read.
-- Contracts: when a FACTOR MENU (pick_score.v1) is in the facts, weigh every factor on it (flow, OI, IV rank, GEX, technicals, R:R, regime, fear & greed, catalysts, news, fundamentals), not one; name the factors that disagree. A "—" factor is missing: say so, never guess it.
-- If an input is missing or stale, say so plainly; do not fill it in.
-- Give both sides: the bull case and the bear case. Executable vehicles only (no naked shorts — puts or inverse ETFs).
-- Plain English, short bullets, max {limit} characters. No preamble.
-"""
-
 
 def now_et() -> datetime:
     return datetime.now(ET)
@@ -303,119 +284,12 @@ def hot_facts() -> tuple[str, list[str], dict]:
     return "\n".join(L)[:MAX_FACTS], names, lv
 
 
-# ---------- models ----------
-def ask(side: str, prompt: str) -> tuple[bool, str]:
-    env = dict(os.environ)
-    if side == "Claude":
-        env["LLM_ROUTE"] = "claude"
-    else:
-        env.pop("LLM_ROUTE", None)
-    rc, out = run([LLM_ROUTE, "-p", "--model", "sonnet", "--tools", ""], timeout=420, env=env, inp=prompt)
-    out = out.strip()
-    if rc != 0 or not out:
-        reason = out.splitlines()[-1][:160] if out else f"exit {rc}"
-        return False, f"_{side} side skipped — {reason}_"
-    return True, out[:1500]
-
-
-def debate(facts: str, task: str) -> dict:
-    p1 = {s: RULES.format(who=s, other=o, limit=1100) + f"\nTask: {task}\n\nFACTS\n{facts}"
-          for s, o in (("Claude", "Codex"), ("Codex", "Claude"))}
-    with cf.ThreadPoolExecutor(2) as ex:
-        r1 = dict(zip(p1, ex.map(lambda s: ask(s, p1[s]), p1)))
-    r2 = {}
-    if all(ok for ok, _ in r1.values()):
-        p2 = {s: RULES.format(who=s, other=o, limit=700)
-              + f"\nRound 2. {o} wrote the read below. Say where you agree, where you disagree and why (cite the facts), "
-                f"and what single fact would settle it.\n\n{o.upper()} ROUND 1\n{r1[o][1]}\n\nFACTS\n{facts}"
-              for s, o in (("Claude", "Codex"), ("Codex", "Claude"))}
-        with cf.ThreadPoolExecutor(2) as ex:
-            r2 = dict(zip(p2, ex.map(lambda s: ask(s, p2[s]), p2)))
-    return {"r1": r1, "r2": r2}
-
-
-# ---------- discord ----------
-def _bot(method, path, body=None):
-    tok = (SEC / "discord_synthcontrol_token").read_text().strip()
-    for _ in range(5):
-        req = urllib.request.Request("https://discord.com/api/v10" + path, method=method,
-                                     data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Authorization": "Bot " + tok, "Content-Type": "application/json",
-                                              "User-Agent": "DiscordBot (mc-debate, 1.0)"})
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                raw = r.read()
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                time.sleep(float(json.loads(e.read() or b"{}").get("retry_after", 1)) + 0.3)
-                continue
-            raise RuntimeError(f"Discord {method} -> HTTP {e.code}") from None
-
-
-def hot_channel_id() -> str:
-    guild = (SEC / "discord_guild_id").read_text().strip()
-    chans = _bot("GET", f"/guilds/{guild}/channels")
-    for c in chans:
-        if c["name"] == HOT_NAME and c["type"] == 0:
-            return c["id"]
-    parent = next((c["id"] for c in chans if c["type"] == 4 and "OPTIONS FLOW" in c["name"]), None)
-    c = _bot("POST", f"/guilds/{guild}/channels", {"name": HOT_NAME, "type": 0, "parent_id": parent,
-                                                   "topic": "Daily 16:50 ET Claude-vs-Codex debate on the day's hottest contracts. Advisory only."})
-    return c["id"]
-
-
-def post(channel: str, chunks: list[str], dry: bool):
-    for ch in chunks:
-        for i in range(0, len(ch), 1950):
-            part = ch[i:i + 1950]
-            if dry:
-                print(part + "\n-----")
-            else:
-                _bot("POST", f"/channels/{channel}/messages", {"content": part, "allowed_mentions": {"parse": []}})
-                time.sleep(0.6)
-
-
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--topic", choices=["portfolio", "hot"], required=True)
+    ap = argparse.ArgumentParser(description=RETIRED)
+    ap.add_argument("--topic", choices=["portfolio", "hot"])
     ap.add_argument("--dry-run", action="store_true")
-    a = ap.parse_args()
-    t0 = time.time()
-    stamp = now_et().strftime("%a %m-%d %H:%M ET")
-    if a.topic == "portfolio":
-        facts, lv = portfolio_facts()
-        task = ("Review Mike's current holdings. For each position: what the evidence says now (momentum, flow, catalysts, "
-                "time decay for options) and whether the original thesis still holds. Flag the weakest and strongest position.")
-        title = f"⚔️ **Claude vs Codex — portfolio debate** · {stamp}\n_Holdings read live (read-only) from Robinhood + Coinbase. Advisory only — you decide._"
-        channel = CHANNELS["portfolio"]
-        names = []
-    else:
-        facts, names, lv = hot_facts()
-        task = ("From today's hottest flow names, pick the 1–3 most interesting specific contracts (from the contracts lists) "
-                "and argue whether the flow is conviction or hedging/noise. Name the contract exactly as listed.")
-        title = (f"🔥 **Claude vs Codex — hot contract picks** · {stamp}\n_Names: {', '.join(names) or 'none today'} · "
-                 f"facts from flow.db, CBOE, FINRA, UW crier, Firebase, scraper streams. Advisory only — you decide._")
-        channel = None if a.dry_run else hot_channel_id()
-    res = debate(facts, task)
-    r1, r2 = res["r1"], res["r2"]
-    ck = lambda r, s: check_levels(r[s][1], lv, facts) if r[s][0] else r[s][1]
-    chunks = [title] + ([c] if (c := levels_chunk(lv)) else [])
-    chunks += [f"🟠 **Claude — read**\n{ck(r1, 'Claude')}", f"🟢 **Codex — read**\n{ck(r1, 'Codex')}"]
-    if r2:
-        chunks += [f"🟠 **Claude — answers Codex**\n{ck(r2, 'Claude')}", f"🟢 **Codex — answers Claude**\n{ck(r2, 'Codex')}"]
-    else:
-        chunks.append("_Round 2 skipped: one side did not answer round 1._")
-    chunks.append(f"_Facts {len(facts):,} chars per side · {time.time() - t0:.0f}s · levels from the levels.v1 menu only, validator-checked; no sizes (R32)._")
-    post(channel, chunks, a.dry_run)
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    meta = {"topic": a.topic, "at_et": now_et().isoformat(timespec="seconds"), "facts_chars": len(facts),
-            "ok": {s: r1[s][0] for s in r1}, "round2": bool(r2), "names": names, "dry_run": a.dry_run}
-    if a.topic == "hot":  # no holdings in this one — keep the transcript for grading
-        meta["transcript"] = chunks
-    (LOG_DIR / f"{now_et():%Y-%m-%d}-{a.topic}{'-dry' if a.dry_run else ''}.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
-    if not any(ok for ok, _ in r1.values()):
-        sys.exit("both sides failed")
+    ap.parse_args()
+    sys.exit(RETIRED)
 
 
 if __name__ == "__main__":
