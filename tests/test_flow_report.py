@@ -213,3 +213,31 @@ def test_followup_posts_and_removes_when_oi_is_newer():
                          evaluate=lambda s, d, t: ([_row("OPENING", "2026-11-11", chg=3000)], {}),
                          post_discord=lambda c, m: False, post_tg=lambda m: True)
     assert done == []
+
+
+def test_followup_discord_gets_the_image_card_and_text_only_when_the_card_fails(tmp_path, monkeypatch):
+    """Mike 2026-12-03: Discord OI updates as images. Same figures as the text; Telegram keeps the text."""
+    monkeypatch.setattr(FU, "CARD_DIR", tmp_path)
+    entry = {"sym": "NVDA", "channel_id": "1", "session": "2026-11-10"}
+    now = datetime(2026, 11, 11, 10, 45, tzinfo=ET)
+    ev = lambda s, d, t: ([_row("OPENING", "2026-11-11", chg=3000)], {"NVDA270617C00175000": {"premium": 8.2e6}})  # noqa: E731
+    sent = []
+    done, notes = FU.process([entry], now, evaluate=ev,
+                             post_card=lambda c, m, model, d: sent.append(("card", model)) or True,
+                             post_discord=lambda c, m: sent.append(("text", m)) or True,
+                             post_tg=lambda m: sent.append(("tg", m)) or True)
+    assert done == [entry] and [s[0] for s in sent] == ["card", "tg"]
+    row = sent[0][1]["rows"][0]
+    assert row == {"c": "06/17/27 175C", "cp": "C", "premium": "$8.20M", "verdict": "OPENING",
+                   "line": "OI 7,530 → 10,530 · +3,000 vs 3,055 printed"}
+    assert sent[0][1]["sub"] == "Next-day OI check · Tue 11/10 session" and "7,530→10,530" in sent[1][1]
+    png = FU.render_card(sent[0][1], "2026-11-10")
+    from PIL import Image
+    assert Image.open(png).width == 1440
+    sent.clear()                                                    # card refused → the text goes to Discord
+    done, _ = FU.process([entry], now, evaluate=ev, post_card=lambda *a: False,
+                         post_discord=lambda c, m: sent.append(("text", m)) or True, post_tg=lambda m: True)
+    assert done == [entry] and sent[0][0] == "text" and "OPENING" in sent[0][1]
+    sent.clear()                                                    # injected text sender, no card sender: no network
+    FU.process([entry], now, evaluate=ev, post_discord=lambda c, m: sent.append("text") or True, post_tg=lambda m: True)
+    assert sent == ["text"]

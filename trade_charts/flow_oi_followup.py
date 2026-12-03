@@ -7,7 +7,9 @@
 morning, takes each queued ticker's biggest prints of that session and runs MissionCtrl's existing next-day OI check on
 them (pipeline/intel/oi_confirm.evaluate, called, not copied): OI before → after and OPENING / PARTIAL / NOT CONFIRMED.
 It posts that to the Discord channel the question came from AND to Telegram (~/bin/tg-send-msg), then removes the
-ticker from the queue.
+ticker from the queue. Discord gets it as one image card (Mike 2026-12-03: "create the discord oi updates as images
+instead of long text messages"; MissionCtrl DECISIONS R52), drawn by pipeline/intel/oi_card.confirm from the same rows
+as the text; if the card cannot be drawn or uploaded the text is posted instead. Telegram keeps the text.
 
 If the new OI is not newer than the session being checked (CBOE chain still dated that session, or every OI unchanged
 because OCC's overnight file is not in yet), it says "OI not updated yet" in the log and keeps the ticker queued: no
@@ -41,6 +43,7 @@ ET = FR.ET
 TOP = 5
 MAX_AGE_DAYS = 7
 SEC = Path.home() / ".openclaw/secrets"
+CARD_DIR = Path(os.environ.get("FLOW_OI_CARD_DIR", str(Path.home() / ".openclaw/data/flow-oi-followup/cards")))
 TG_SEND = str(Path.home() / "bin/tg-send-msg")
 
 
@@ -98,6 +101,45 @@ def compose(sym: str, d: str, rows: list[dict], prints: dict) -> str:
     return "\n".join(out)
 
 
+def _legend() -> str:
+    from pipeline.intel import oi_confirm as OC
+    pol = OC.POLICY
+    return (f"OPENING = OI rose by {pol['opening_ratio']:.0%} or more of the printed volume. NOT CONFIRMED = rose "
+            f"{pol['flat_ratio']:.0%} or less (flat or down: closing, offset or rolled). PARTIAL in between.")
+
+
+def card_model(sym: str, d: str, rows: list[dict], prints: dict, now: datetime) -> dict:
+    """View model for oi_card.confirm: the same rows, order and figures as compose()."""
+    from pipeline.intel.common import label, parse_occ
+    out = []
+    for r in sorted(rows, key=lambda r: -(prints.get(r["occ"], {}).get("premium") or 0)):
+        po = parse_occ(r["occ"]) or {}
+        prem = prints.get(r["occ"], {}).get("premium")
+        exp = po.get("expiry", "")
+        if r["verdict"] == "PENDING" or r.get("chg") is None:
+            verdict, line = "PENDING", f"new OI not in yet ({(r.get('new_src') or 'no newer chain')[:60]})"
+        elif exp and r.get("new_d") and exp <= str(r["new_d"]):
+            verdict, line = "EXPIRED", f"check does not apply (contract expired {exp})"
+        else:
+            verdict = r["verdict"]
+            line = f"OI {r['prior_oi']:,} → {r['new_oi']:,} · {r['chg']:+,} vs {r['print_vol']:,} printed"
+        out.append({"c": label(r["occ"]).split(" ", 1)[-1], "cp": "C" if str(po.get("cp", "")).upper().startswith("C") else "P",
+                    "premium": FR.money(prem) if prem else None, "verdict": verdict, "line": line})
+    src = next((r["new_src"] for r in rows if r.get("new_oi") is not None), "n/a")
+    return {"sym": sym, "stamp": f"{now.astimezone(ET):%a %m/%d %H:%M} ET",
+            "sub": f"Next-day OI check · {date.fromisoformat(d):%a %m/%d} session", "rows": out, "legend": _legend(),
+            "prov": [f"New OI: {src}", "Prints ≥ $50K only (flow.db)"]}
+
+
+def render_card(model: dict, d: str) -> str:
+    from pipeline.intel import oi_card
+    CARD_DIR.mkdir(parents=True, exist_ok=True)
+    for old in CARD_DIR.glob("*.png"):          # yesterday's cards are not kept
+        if not old.name.startswith(f"{model['sym']}_{d}"):
+            old.unlink(missing_ok=True)
+    return oi_card.confirm(model, CARD_DIR / f"{model['sym']}_{d}.png")
+
+
 # ─── sending (never in --dry; token never printed) ────────────────────────────
 def _chunks(text: str, cap: int = 1990) -> list[str]:
     parts, cur = [], ""
@@ -115,6 +157,21 @@ def send_discord(channel_id: str, text: str) -> bool:
     return all(ops_card.post_text_bot(str(channel_id), token, c) for c in _chunks(text))
 
 
+def send_discord_card(channel_id: str, text: str, model: dict, d: str) -> bool:
+    """The card under the report's title line. False (logged) when it cannot be drawn or uploaded: the caller then
+    posts the text."""
+    try:
+        from lib import ops_card
+        png = render_card(model, d)
+        token = (SEC / os.environ.get("DISCORD_AIME_TOKEN_FILE", "discord_synthcontrol_token")).read_text().strip()
+        if ops_card.post_image_bot(str(channel_id), token, png, text.splitlines()[0][:1900]):
+            return True
+        log(f"{model['sym']} {d}: card upload refused; posting the text instead")
+    except Exception as e:  # noqa: BLE001
+        log(f"{model['sym']} {d}: card not sent ({type(e).__name__}: {str(e)[:80]}); posting the text instead")
+    return False
+
+
 def send_telegram(text: str) -> bool:
     plain = "\n".join(ln.replace("**", "").strip("_") for ln in text.splitlines())   # Telegram: no Discord markdown
     try:
@@ -126,9 +183,12 @@ def send_telegram(text: str) -> bool:
 
 # ─── one pass over the queue (pure apart from the injected functions) ─────────
 def process(entries: list[dict], now: datetime, *, evaluate=evaluate_for, post_discord=send_discord,
-            post_tg=send_telegram, dry: bool = False, top: int = TOP) -> tuple[list[dict], list[str]]:
+            post_tg=send_telegram, post_card=None, dry: bool = False, top: int = TOP) -> tuple[list[dict], list[str]]:
     """Returns (entries done = remove from the queue, log notes). An entry stays queued unless it was posted to
-    Discord, had nothing to check, or is older than MAX_AGE_DAYS."""
+    Discord, had nothing to check, or is older than MAX_AGE_DAYS. Discord gets the image card first (`post_card`;
+    the live sender is the default only when `post_discord` is the live one) and the text when the card fails."""
+    if post_card is None and post_discord is send_discord:
+        post_card = send_discord_card
     done, notes, cache = [], [], {}
     today = now.astimezone(ET).date()
     for e in entries:
@@ -157,6 +217,7 @@ def process(entries: list[dict], now: datetime, *, evaluate=evaluate_for, post_d
             notes.append(f"{sym} {d}: check failed ({type(res).__name__}: {str(res)[:80]}) → stays queued")
             continue
         rows, prints = res
+        model = None
         if not rows:
             msg = (f"**{sym} · next-day OI check of the {sd:%a %m/%d} session**: no unexpired contracts printed "
                    f"≥ $50K that session, nothing to check. Prints ≥ $50K only (flow.db).")
@@ -165,11 +226,13 @@ def process(entries: list[dict], now: datetime, *, evaluate=evaluate_for, post_d
             continue
         else:
             msg = compose(sym, d, rows, prints)
+            model = card_model(sym, d, rows, prints, now)
         if dry:
-            notes.append(f"[dry] would post to Discord channel {ch} and Telegram:\n{msg}")
+            img = f"\n[image] {render_card(model, d)}" if model else ""
+            notes.append(f"[dry] would post to Discord channel {ch} (image card) and Telegram (text):\n{msg}{img}")
             done.append(e)
             continue
-        ok = post_discord(ch, msg)
+        ok = bool(model and post_card and post_card(ch, msg, model, d)) or post_discord(ch, msg)
         tg = post_tg(msg)
         notes.append(f"{sym} {d}: Discord {'sent' if ok else 'FAILED'} · Telegram {'sent' if tg else 'FAILED'}")
         if ok:
