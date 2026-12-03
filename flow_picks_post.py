@@ -128,10 +128,18 @@ def _spot_q(ticker: str) -> dict:
     return (fresh([sym]).get(sym) or {}) if sym else {}
 
 
+SPOT_WHY: dict = {}   # ticker -> why the send guard held its price (named in the missing-data alert)
+
+
 def _spot(ticker: str):
     """Underlying price that passed the send guard, else None (fail closed). Was direct yfinance until
-    2026-10-22 (audit P0): no source, no as_of, never Robinhood."""
+    2026-10-22 (audit P0): no source, no as_of, never Robinhood. A held price is read once more (a quote that aged
+    past the guard between the batch and this call is the usual cause) and the reason is kept for the alert."""
     r = _spot_q(ticker)
+    if not r.get("ok"):
+        r = _spot_q(ticker)
+    if not r.get("ok"):
+        SPOT_WHY[str(ticker).upper()] = r.get("reason") or "no quote"
     return r.get("price") if r.get("ok") else None
 
 
@@ -415,7 +423,9 @@ def build(dry_run: bool = False) -> str | None:
     if unpriced:   # a swing candidate dropped only because its underlying had no send-guarded price
         MISSING["flow_picks underlying spot"] = [
             {"source": "quote.v1 (Robinhood → Yahoo → Finnhub)", "ok": False,
-             "error": f"no send-guarded price for {', '.join(unpriced[:8])} — those picks were skipped"}]
+             "error": "no send-guarded price for "
+                      + "; ".join(f"{t} ({SPOT_WHY.get(str(t).upper(), 'no quote')})" for t in unpriced[:8])[:330]
+                      + " — those picks were skipped"}]
 
     if not dry_run:
         _log_picks(bulls + bears)   # record for the EOD scorecard (direction from isBullish)
@@ -645,11 +655,12 @@ def _chunks(msg: str, limit: int = 3900) -> list[str]:
     return parts + ([cur] if cur else [])
 
 
+CHECKED_INPUTS = ("flow_picks underlying spot", "flow_picks spot/tape", "flow_picks option price")
+
+
 def _alert_missing(dry_run: bool) -> None:
     """Loud missing-data alert (market-data rule §3) via MissionCtrl's missing_data (system_health lane via tg_fleet,
     once per input per ET day; the state file feeds Data Health). Path-loaded so the pipeline lib stays off sys.path."""
-    if not MISSING:
-        return
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location(
@@ -658,8 +669,22 @@ def _alert_missing(dry_run: bool) -> None:
         spec.loader.exec_module(md)
         for name, tried in MISSING.items():
             md.alert_missing(name, tried, dry_run=dry_run)
+        if not dry_run:   # this run built and rendered a card: an input it did not report missing has recovered
+            md.settle(CHECKED_INPUTS, MISSING, "flow_picks posted with this input present")
     except Exception as e:  # noqa: BLE001
         print(f"[flow-picks] missing-data alert failed: {type(e).__name__} — inputs {sorted(MISSING)}", flush=True)
+
+
+def market_open_now(now=None) -> bool:
+    """True while the regular session is open (MissionCtrl market calendar through price_guard: holidays and early
+    closes). An unreadable calendar counts as open, so the run goes on and its own fail-closed price checks decide."""
+    import datetime as _dt
+    import price_guard
+    clk = getattr(getattr(price_guard, "QC", None), "_clock", None)
+    try:
+        return True if clk is None else bool(clk.is_open(now or _dt.datetime.now(_dt.timezone.utc)))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def main():
@@ -667,6 +692,11 @@ def main():
     ap.add_argument("--channel", default="flow-picks")
     ap.add_argument("--print", "--dry-run", action="store_true", dest="print_only")
     a = ap.parse_args()
+    if not a.print_only and not market_open_now():
+        # 2026-11-27 (13:00 early close): the 15:00 run priced options two hours after the last trade and raised
+        # "flow_picks option price" / "spot/tape" missing-data alerts for data that could not exist.
+        print("[flow-picks] regular session is closed (holiday or early close) — no card, no alert", flush=True)
+        return
     msg = build(dry_run=a.print_only)
     if not msg:
         print("[flow-picks] no flow data; skip", flush=True)

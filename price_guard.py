@@ -86,6 +86,16 @@ def _alert_missing(input_name: str, tried: list) -> None:
         print(f"[price_guard] missing-data alert failed: {type(e).__name__}")
 
 
+def _record_ok(input_name: str, source: str) -> None:
+    """Clear a recovered input's row (never in TG_DRY_RUN; a bookkeeping failure never breaks a sender)."""
+    if os.environ.get("TG_DRY_RUN") == "1":
+        return
+    try:
+        _missing_data_mod().record_ok(input_name, source)
+    except Exception as e:  # noqa: BLE001
+        print(f"[price_guard] missing-data clear failed: {type(e).__name__}")
+
+
 def _expired(occ: str, now: datetime | None = None) -> bool:
     try:
         exp = datetime.strptime(occ[-15:-9], "%y%m%d").date()
@@ -240,6 +250,8 @@ def option_quotes(occs, now: datetime | None = None, mode: str = "live") -> dict
     if missing:   # one loud alert per call (and per ET day) naming each contract + every source tried
         _alert_missing("option marks (no source answered)", [
             {"source": f"{o} via {t['source']}", "error": t.get("error")} for o in missing for t in out[o]["tried"]])
+    elif occs:
+        _record_ok("option marks (no source answered)", f"a source answered for all {len(occs)} contract(s)")
     return out
 
 

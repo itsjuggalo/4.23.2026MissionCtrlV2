@@ -248,15 +248,41 @@ def _alert(msg: str) -> None:
         pass
 
 
-def _attempt_remint() -> bool:
-    """Try to self-heal an expired cookie via the OTP+Gmail login (needs GMAIL_APP_PASSWORD).
+CDP_REFRESH = Path.home() / "05_AUTOMATION" / "scripts" / "ainvest_cookie_cdp.py"
+REMINT_STATE = Path.home() / ".openclaw" / "state" / "aime_remint.json"
+REMINT_EVERY_S = 3600
+
+
+def _remint_state() -> dict:
+    try:
+        d = json.loads(REMINT_STATE.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _remint_save(st: dict) -> None:
+    try:
+        REMINT_STATE.parent.mkdir(parents=True, exist_ok=True)
+        REMINT_STATE.write_text(json.dumps(st))
+    except Exception:
+        pass
+
+
+def _attempt_remint(now: float | None = None) -> bool:
+    """Self-heal an expired session from Mike's dedicated isolated Chrome profile (ainvest_cookie_cdp.py --refresh:
+    the Google sign-in AIME accepts; it replaces the cookie file only when AIME answers). Tried at most once an hour:
+    it starts a headless browser, and this job runs every 5 minutes. The old route (ainvest_login.js --auto, emailed
+    code) reaches a different account that AIME refuses, so it never healed anything (dead from 2026-11-10 on).
     Returns True if AIME is healthy afterward."""
     import subprocess
+    now = time.time() if now is None else now
+    st = _remint_state()
+    if now - float(st.get("last_try") or 0) < REMINT_EVERY_S:
+        return False
+    _remint_save({**st, "last_try": now})
     try:
-        subprocess.run(["node", str(LOGIN_JS), "--auto"],
-                       cwd=str(BENCH_DIR),
-                       env={**__import__("os").environ, "NODE_PATH": str(BENCH_DIR / "node_modules")},
-                       timeout=120, capture_output=True)
+        subprocess.run([sys.executable, str(CDP_REFRESH), "--refresh"], timeout=110, capture_output=True)
     except Exception:
         return False
     ok, _ = aime_client.is_healthy()
@@ -270,8 +296,13 @@ def ensure_aime_alive() -> bool:
         return True
     if _attempt_remint():
         return True
-    _alert(f":warning: **AIME Flow Desk** — cookie dead and auto re-mint failed ({detail}). "
-           "Re-mint: `node ~/05_AUTOMATION/scripts/ainvest_login.js --send` then `--code <NNNNNN>`.")
+    st = _remint_state()
+    today = time.strftime("%Y-%m-%d")          # cron runs with the laptop's ET clock
+    if st.get("alerted_on") != today:          # once per day, not on each of ~110 runs
+        _alert(f":warning: **AIME Flow Desk** — the AInvest session expired and the hourly self-renew failed ({detail}). "
+               "Fix (Mike, once): run `~/bin/ainvest-view-launch.sh`, sign in with Google at ainvest.com in that "
+               "window, then `python3 ~/scripts/ainvest_cookie_cdp.py`. No AIME read is posted until then.")
+        _remint_save({**_remint_state(), "alerted_on": today})
     return False
 
 

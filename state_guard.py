@@ -161,6 +161,18 @@ def _current_session_day(now: datetime):
         return None
 
 
+def _record_ok(name: str, source: str) -> None:
+    """A required input that is usable again leaves the missing-data state (Data Health showed "mega alerts",
+    "flow digest" and "best3" as missing for 5 days after the 2026-11-27 file was long replaced)."""
+    global _MD
+    try:
+        if _MD is None:
+            _MD = _path_load("sg_missing_data", MC_LIB / "missing_data.py")
+        _MD.record_ok(name, source)
+    except Exception as e:  # noqa: BLE001 — bookkeeping never breaks a reader
+        print(f"[state_guard] missing-data clear failed for {name}: {type(e).__name__}")
+
+
 def judge(as_of: Optional[datetime], policy: str, now: Optional[datetime] = None) -> str:
     env = _envelope()
     if env is None:
@@ -209,6 +221,8 @@ def read_state(path: Union[str, Path], policy: str, *, name: Optional[str] = Non
                                                                       else f"no data time ({basis})")))
     if required and not r.ok:
         _alert_missing(label, [{"source": str(p), "ok": False, "error": r.reason or r.status}], dry)
+    elif required and not dry:
+        _record_ok(label, f"{p.name} usable ({r.status}, {r.basis} {r.as_of})")
     return r
 
 

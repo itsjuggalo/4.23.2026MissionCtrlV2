@@ -106,3 +106,21 @@ def test_flow_day_files_must_carry_todays_rows(tmp_path):
     other = _w(tmp_path / "ctx_today.json", {"generated_at": "x"})       # no rows with times → no day verdict
     os.utime(other, (mon_0931.timestamp() - 30,) * 2)
     assert sg.read_state(other, "flow_agg", now=mon_0931).ok
+
+
+def test_required_read_that_is_usable_again_clears_its_missing_row(tmp_path, monkeypatch):
+    """Data Health kept "mega alerts · flow_alerts_today.json" as missing for 5 days after the file was replaced:
+    a miss was recorded but a later good read never cleared it."""
+    import json
+    md_dir = tmp_path / "md"
+    md_dir.mkdir()
+    (md_dir / "state.json").write_text(json.dumps({"my input": {"first_missing_et": "x"}, "other": {}}))
+    monkeypatch.setenv("MC_MISSING_DATA_DIR", str(md_dir))
+    monkeypatch.delenv("TG_DRY_RUN", raising=False)
+    f = tmp_path / "s.json"
+    f.write_text("{}")
+    r = sg.read_state(f, "ops_15m", name="my input", required=True, dry_run=False)
+    assert r.ok
+    assert list(json.loads((md_dir / "state.json").read_text())) == ["other"]
+    sg.read_state(f, "ops_15m", name="other", required=True, dry_run=True)      # a dry run clears nothing
+    assert list(json.loads((md_dir / "state.json").read_text())) == ["other"]
