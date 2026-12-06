@@ -1,0 +1,15 @@
+{
+  "guild_id": "1486025777970548908",
+  "channel_id": "1578983440450191470",
+  "uw_app_id": "800519694754644029",
+  "command": "flow_ticker",
+  "side_filter": "ALL",
+  "limit": 30,
+  "spacing_s": 75,
+  "reply_timeout_s": 45,
+  "max_consecutive_no_reply": 2,
+  "tickers": ["SOXL"],
+  "include_holdings": false,
+  "holdings_url": "https://www.direxion.com/holdings/SOXL.csv",
+  "holdings_max_age_days": 7
+}
