@@ -8,8 +8,30 @@
   "spacing_s": 75,
   "reply_timeout_s": 45,
   "max_consecutive_no_reply": 2,
-  "tickers": ["SOXL"],
+  "tickers": [
+    "SOXL"
+  ],
   "include_holdings": false,
   "holdings_url": "https://www.direxion.com/holdings/SOXL.csv",
-  "holdings_max_age_days": 7
+  "holdings_max_age_days": 7,
+  "house": {
+    "enabled": true,
+    "app_id": "1497748072585891870",
+    "command": "flow",
+    "ticker_option": "ticker"
+  },
+  "earnings": {
+    "premiums": [
+      "$100k+"
+    ],
+    "max_names": 8,
+    "window_cmd": [
+      "/home/itsju/.venv/bin/python",
+      "-m",
+      "pipeline.intel.earn_window",
+      "--json"
+    ],
+    "window_cwd": "/AIWorkWSL/web/missionctrl",
+    "window_timeout_s": 240
+  }
 }
