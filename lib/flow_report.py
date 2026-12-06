@@ -519,6 +519,20 @@ def ctx_norm(sym: str, d: date, today: float, live: bool) -> tuple[dict, str]:
                + ("; session still open" if live else "") + ")")
 
 
+def price_line(sym: str, quote: dict) -> str:
+    """The card's Price line from one Robinhood quote row. `last` is the regular-session last trade and `ext_last` the
+    last extended-hours trade; each is printed with its OWN trade time. Before 2026-12-06 the line printed the
+    regular-session last with the quote's update time and called it "extended hours" (SOXL 12-04: $38.20 shown as the
+    20:00 ET extended price while the extended last was $36.10)."""
+    def stamp(ts) -> str:
+        return f"{datetime.fromtimestamp(ts, ET):%m/%d %H:%M} ET" if ts else "trade time not given"
+    line = f"Price: {sym} regular-session last ${quote['last']:,.2f} at {stamp(quote.get('last_at'))}"
+    ext, ext_at = quote.get("ext_last"), quote.get("ext_at")
+    if ext and ext_at and ext_at > (quote.get("last_at") or 0):
+        line += f" · extended-hours last ${ext:,.2f} at {stamp(ext_at)}"
+    return line + " (Robinhood quote)"
+
+
 def ctx_stock(sym: str, d: date, now: datetime) -> tuple[dict, list[str]]:
     """Price first from Robinhood (quote), day move from daily bars (Robinhood, Yahoo labelled when RH is behind)."""
     if str(SCRIPTS / "trade_charts") not in sys.path:
@@ -541,9 +555,7 @@ def ctx_stock(sym: str, d: date, now: datetime) -> tuple[dict, list[str]]:
         diag: dict = {}
         quote = rh_equity_quotes([sym], diag=diag).get(sym)
         if quote and quote.get("last"):
-            at = datetime.fromtimestamp(quote["as_of"], ET)
-            q_line = (f"Price: {sym} last ${quote['last']:,.2f} at {at:%m/%d %H:%M} ET (Robinhood quote"
-                      + (", extended hours" if outside_rth(at) else "") + ")")
+            q_line = price_line(sym, quote)
         else:
             q_line = f"Price: Robinhood quote UNAVAILABLE ({diag.get(sym, 'no row')})"
     except Exception as e:  # noqa: BLE001

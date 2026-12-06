@@ -241,3 +241,25 @@ def test_followup_discord_gets_the_image_card_and_text_only_when_the_card_fails(
     sent.clear()                                                    # injected text sender, no card sender: no network
     FU.process([entry], now, evaluate=ev, post_discord=lambda c, m: sent.append("text") or True, post_tg=lambda m: True)
     assert sent == ["text"]
+
+
+def test_price_line_prints_regular_and_extended_last_with_their_own_trade_times():
+    """SOXL 2026-12-04: the regular-session last ($38.195, 15:59 ET) was printed as the 20:00 ET extended-hours price
+    while the extended-hours last was $36.10 at 19:59 ET."""
+    from datetime import datetime, timezone
+    reg = datetime(2026, 12, 4, 20, 59, 59, tzinfo=timezone.utc).timestamp()
+    ext = datetime(2026, 12, 5, 0, 59, 59, tzinfo=timezone.utc).timestamp()
+    q = {"last": 38.195, "last_at": reg, "ext_last": 36.1011, "ext_at": ext, "as_of": ext + 1}
+    line = R.price_line("SOXL", q)
+    assert line == ("Price: SOXL regular-session last $38.20 at 12/04 15:59 ET · extended-hours last $36.10 at "
+                    "12/04 19:59 ET (Robinhood quote)")
+
+
+def test_price_line_leaves_out_a_stale_or_missing_extended_trade():
+    from datetime import datetime, timezone
+    reg = datetime(2026, 12, 7, 15, 30, tzinfo=timezone.utc).timestamp()
+    old_ext = datetime(2026, 12, 7, 14, 29, tzinfo=timezone.utc).timestamp()      # pre-market trade, before the last
+    for q in ({"last": 40.0, "last_at": reg, "ext_last": 39.5, "ext_at": old_ext},
+              {"last": 40.0, "last_at": reg, "ext_last": None, "ext_at": None}):
+        assert R.price_line("SOXL", q) == "Price: SOXL regular-session last $40.00 at 12/07 10:30 ET (Robinhood quote)"
+    assert "trade time not given" in R.price_line("SOXL", {"last": 40.0})

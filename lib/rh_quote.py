@@ -182,7 +182,7 @@ def rh_quotes(occ_list, session=None, diag: dict | None = None) -> dict[str, dic
 
 def rh_equity_quotes(symbols, session=None, diag: dict | None = None) -> dict[str, dict]:
     """Read-only RH equity bid/ask per symbol (marketdata/quotes/, 2026-10-23 for the Floor 4 pre-gate spread check):
-    {SYM: {bid, ask, mid, spread_pct, last, as_of, as_of_et, source}}. A symbol without a usable bid/ask or quote time is
+    {SYM: {bid, ask, mid, spread_pct, last, last_at, ext_last, ext_at, as_of, as_of_et, source}}. A symbol without a usable bid/ask or quote time is
     absent (diag says why); nothing is guessed. as_of = the quote's own updated_at, never the fetch time."""
     diag = {} if diag is None else diag
     syms = [x.strip().upper() for x in dict.fromkeys(symbols or []) if x and x.strip()]
@@ -215,6 +215,11 @@ def rh_equity_quotes(symbols, session=None, diag: dict | None = None) -> dict[st
             mid = (bid + ask) / 2
             out[sym] = {"bid": bid, "ask": ask, "mid": round(mid, 4), "spread_pct": round((ask - bid) / mid, 6),
                         "last": _num(r.get("last_trade_price")), "as_of": at,
+                        # last = the regular-session last trade; ext_last = the last extended-hours trade. Each has its
+                        # own trade time: as_of (the quote's updated_at) is NOT the time of either trade.
+                        "last_at": _epoch(r.get("venue_last_trade_time")),
+                        "ext_last": _num(r.get("last_extended_hours_trade_price")),
+                        "ext_at": _epoch(r.get("venue_last_non_reg_trade_time")),
                         "as_of_et": datetime.fromtimestamp(at, ET).strftime("%Y-%m-%d %H:%M:%S ET"),
                         "source": "Robinhood marketdata/quotes"}
     for x in syms:
