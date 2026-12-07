@@ -49,7 +49,10 @@ def _yf_symbol(sym: str, ac: str) -> str:
 
 
 def load_prices(pairs: set[tuple[str, str]]):
-    """(sym, ac) set → {yf_sym: (close_series, low_series)} via one batched download."""
+    """(sym, ac) set → {yf_sym: (close_series, low_series)} via one batched download.
+    KEPT ON YAHOO (Mike 2026-12-07 switch review): this report needs dividend-ADJUSTED closes (auto_adjust=True, which Robinhood
+    does not serve) and history from 2021-01-01, but Robinhood's daily bars reach back 5 years only (~Dec 2021) and are
+    split-adjusted only; switching would drop the 2021 trips and change every forward-return number mid-report."""
     import yfinance as yf
     want = sorted({_yf_symbol(s, a) for s, a in pairs})
     out = {}

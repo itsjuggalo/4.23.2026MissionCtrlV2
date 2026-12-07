@@ -58,22 +58,41 @@ def flow_heatmap(top=15) -> str:
     return p
 
 
-def vix_term() -> str | None:
-    tks = {"VIX9D": "^VIX9D", "VIX": "^VIX", "VIX3M": "^VIX3M", "VIX6M": "^VIX6M"}
-    vals = {}
-    for lbl, t in tks.items():
-        try:
-            h = yf.Ticker(t).history(period="5d")["Close"].dropna()
-            if len(h): vals[lbl] = float(h.iloc[-1])
-        except Exception: pass
-    # VIX: Robinhood's index first (R48); VIX9D / VIX3M / VIX6M are not on Robinhood and stay Yahoo
-    src_vix = "Yahoo (not Robinhood)"
+def _rh_vix():
+    """VIX spot from quote.v1's Robinhood index feed, or None (R48)."""
     try:
         import price_guard
         rq = price_guard.index_quote("^VIX")
         if rq and rq["source"] == "Robinhood index":
-            vals["VIX"] = rq["price"]; src_vix = "Robinhood index"
-    except Exception: pass
+            return float(rq["price"])
+    except Exception:
+        pass
+    return None
+
+
+def vix_term_values(yahoo_last=None):
+    """({label: value}, VIX source label). VIX: Robinhood index first; Yahoo ^VIX only if Robinhood has no answer (labelled).
+    VIX9D / VIX3M / VIX6M are NOT on Robinhood ("missing instrument", probed 2026-12-07) and stay Yahoo, labelled."""
+    yahoo_last = yahoo_last or (lambda t: float(yf.Ticker(t).history(period="5d")["Close"].dropna().iloc[-1]))
+    vals = {}
+    rh = _rh_vix()
+    src_vix = "Robinhood index"
+    if rh is not None:
+        vals["VIX"] = rh
+    tks = {"VIX9D": "^VIX9D", "VIX": "^VIX", "VIX3M": "^VIX3M", "VIX6M": "^VIX6M"}
+    for lbl, t in tks.items():
+        if lbl == "VIX" and rh is not None:
+            continue   # Robinhood answered: no Yahoo read for VIX
+        try:
+            vals[lbl] = float(yahoo_last(t))
+            if lbl == "VIX":
+                src_vix = "Yahoo (not Robinhood: Robinhood VIX unavailable)"
+        except Exception: pass
+    return vals, src_vix
+
+
+def vix_term() -> str | None:
+    vals, src_vix = vix_term_values()
     if len(vals) < 2: return None
     labels = [k for k in ["VIX9D", "VIX", "VIX3M", "VIX6M"] if k in vals]
     ys = [vals[k] for k in labels]

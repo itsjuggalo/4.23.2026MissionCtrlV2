@@ -53,6 +53,8 @@ def jl(path, day):
 
 
 def spy_bars():
+    # KEPT ON YAHOO (not Robinhood, 2026-12-07 review): the TP1/SL grade walks SPY 1-MINUTE highs/lows after the signal;
+    # Robinhood has no 1-minute bars (5-minute only, ~5 sessions), so a switch would miss wicks and regrade history.
     import yfinance as yf
     return yf.Ticker("SPY").history(period="1d", interval="1m").tz_convert(ET)
 
@@ -252,6 +254,9 @@ def _interval_for(day: dt.date, today: dt.date) -> str | None:
 
 
 def _day_bars(day: dt.date, interval: str):
+    # KEPT ON YAHOO (not Robinhood, 2026-12-07 review): R6's ledger grades on the finest interval Yahoo serves (1 m up to 28
+    # days, 5 m up to 58, 1 h older). Robinhood serves 5-minute bars for ~5 sessions only and no 1-minute bars, so
+    # switching would change the interval and the graded values mid-sample; BARS_SOURCE below names the feed.
     import yfinance as yf
     h = yf.Ticker("SPY").history(start=str(day), end=str(day + dt.timedelta(days=1)), interval=interval,
                                  prepost=False, auto_adjust=False)

@@ -85,7 +85,10 @@ def ensure_split_columns(con) -> None:
 
 
 def yahoo_splits(symbol: str) -> list[tuple[float, float, float, str]]:
-    """[(ts_ms, numerator, denominator, ET date)] oldest first. Raises on any failure (the caller marks UNCHECKED)."""
+    """[(ts_ms, numerator, denominator, ET date)] oldest first. Raises on any failure (the caller marks UNCHECKED).
+    KEPT ON YAHOO (not Robinhood), verified 2026-12-07 ~15:15 ET: Robinhood's per-instrument `splits` list is INCOMPLETE:
+    ORLY (15:1 on 2025-06-10) and LCID (1-for-10 on 2024-09-02) both return empty lists, and `corp_actions/splits/` ignores
+    the instrument filter. This engine exists to correct P&L for splits, so a source that silently misses them is worse."""
     if symbol in _SPLIT_CACHE:
         return _SPLIT_CACHE[symbol]
     ysym = symmod.RENAMED.get(symbol, symbol)      # a renamed ticker's splits live under its successor

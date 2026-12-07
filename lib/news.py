@@ -3,11 +3,11 @@
 One shared, best-effort source of news so every brief can carry the same real
 headlines instead of training-data guesses. Source chain (first non-empty wins):
 
-  1. Alpaca news (Benzinga)  — real-time, ticker-tagged. Primary. (paper keys on disk)
+  1. Robinhood midlands/news — per-symbol headlines, read-only keeper token (Mike 2026-12-07: Robinhood first).
   2. Finnhub company-news    — per-symbol headlines. Catalyst-grade fallback.
   3. SearXNG (self-hosted)   — FREE local news search (categories=news). Cuts the Tavily bill.
   4. Tavily news search      — broad web news. (tvly key on disk)
-  5. Yahoo / yfinance        — last-resort, no key.
+  5. Yahoo / yfinance        — last-resort, no key; items are labelled "Yahoo, not Robinhood". (The Alpaca news leg was removed 2026-10-22.)
 
 Stdlib-only core (urllib) so it imports under every brief's interpreter (system
 python3, ~/.venv, the digest PY). yfinance is an OPTIONAL import (try/except).
@@ -204,6 +204,37 @@ def _searxng(symbols: list[str], hours: int,
     return out
 
 
+_RH_TOKEN = SEC / "robinhood-brokerage-token.txt"
+
+
+def _rh_get(path: str, timeout: int = 15):
+    """Read-only GET on api.robinhood.com with the keeper token (never logged). None on any failure."""
+    try:
+        tok = _RH_TOKEN.read_text().strip()
+        req = urllib.request.Request("https://api.robinhood.com/" + path,
+                                     headers={"Authorization": "Bearer " + tok, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except Exception:
+        return None
+
+
+def _robinhood(symbols: list[str], _get=None) -> list[dict]:
+    """Robinhood `midlands/news/<SYM>/` (title, source, published_at, url), one sequential call per requested
+    symbol (cap 5, same as the Yahoo leg). Needs symbols: Robinhood has no market-wide news feed here, so an empty
+    symbol list returns [] and the chain moves on. Source is labelled "<publisher> (Robinhood)"."""
+    get = _get or _rh_get
+    out = []
+    for sym in symbols[:5]:
+        if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", sym):
+            continue
+        d = get(f"midlands/news/{sym.replace('-', '.')}/") or {}
+        for it in (d.get("results") or [])[:5]:
+            out.append(_norm(sym, it.get("title"), f"{it.get('source') or 'news'} (Robinhood)",
+                             it.get("url"), _epoch(it.get("published_at"))))
+    return out
+
+
 def _yahoo(symbols: list[str]) -> list[dict]:
     try:
         import yfinance as yf
@@ -219,7 +250,7 @@ def _yahoo(symbols: list[str]) -> list[dict]:
                 link = ((c.get("canonicalUrl") or {}).get("url")
                         or (c.get("clickThroughUrl") or {}).get("url") or it.get("link") or "")
                 ts = it.get("providerPublishTime") or c.get("pubDate")
-                out.append(_norm(sym, title, pub, link, _epoch(ts)))
+                out.append(_norm(sym, title, f"{pub} (Yahoo, not Robinhood)", link, _epoch(ts)))
         except Exception:
             continue
     return out
@@ -228,14 +259,15 @@ def _yahoo(symbols: list[str]) -> list[dict]:
 # ─── public API ────────────────────────────────────────────────────────────
 def recent_headlines(symbols=None, max_items: int = 6, hours: int = 24) -> list[dict]:
     """Fresh, ticker-tagged headlines for `symbols` (str or list). First source with
-    in-window results wins (Finnhub → SearXNG → Tavily → Yahoo; Alpaca news leg removed 2026-10-22). Newest-first, deduped,
+    in-window results wins (Robinhood → Finnhub → SearXNG → Tavily → Yahoo [labelled, not Robinhood]; Alpaca news leg removed 2026-10-22). Newest-first, deduped,
     capped at `max_items`. Returns [] on total miss — never raises."""
     if isinstance(symbols, str):
         symbols = [s.strip().upper() for s in symbols.replace(",", " ").split() if s.strip()]
     symbols = [s.upper() for s in (symbols or [])]
     cutoff = _now() - hours * 3600
 
-    for source in (lambda: _finnhub(symbols, hours),
+    for source in (lambda: _robinhood(symbols),
+                   lambda: _finnhub(symbols, hours),
                    lambda: _searxng(symbols, hours),
                    lambda: _tavily(symbols, max_items),
                    lambda: _yahoo(symbols)):

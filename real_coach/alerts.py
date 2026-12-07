@@ -2,7 +2,7 @@
 """alerts.py — 30-min market-hours watcher on the REAL book coach levels.
 
 Cheap by design (cb_rh_crypto_watch pattern): no TA re-run — reads the levels the
-last sweep wrote to coach_verdicts.json, pulls CURRENT prices only (yfinance batch
+last sweep wrote to coach_verdicts.json, pulls CURRENT prices only (quote.v1 batch
 for stocks, CoinGecko for crypto), and fires ONE loud Telegram ping per event per
 day: 🛑 stop breach · 🏃 bounce-target reached (dead bag: SELL THE POP) · 🎯 target
 hit · ⚠️ big single-day move ≥8%. Also ratchets the peak store so trails climb
@@ -35,27 +35,37 @@ def tg(msg: str) -> None:
 
 
 def live_prices(results: list[dict]) -> dict[str, float]:
-    """key -> live price. Stocks batched via yfinance download; crypto via CoinGecko."""
+    """key -> live price. Stocks: quote.v1 batch (Robinhood first; Yahoo only for names it lacks); crypto via CoinGecko."""
     px: dict[str, float] = {}
     stocks = sorted({r["symbol"] for r in results if r["asset_class"] == "stock"})
     cryptos = sorted({r["symbol"] for r in results if r["asset_class"] == "crypto"})
     if stocks:
-        try:
-            import yfinance as yf
-            df = yf.download(" ".join(stocks), period="1d", interval="1m",
-                             progress=False, threads=True)["Close"]
-            if hasattr(df, "columns"):
-                for s in stocks:
-                    try:
-                        v = df[s].dropna()
-                        if len(v):
-                            px[f"stock:{s}"] = float(v.iloc[-1])
-                    except Exception:
-                        pass
-            elif len(df.dropna()):
-                px[f"stock:{stocks[0]}"] = float(df.dropna().iloc[-1])
+        try:   # quote.v1 batch (Robinhood first); only names it has no price for fall back to Yahoo (labelled in code, not shown)
+            from lib import rh_daily
+            for sym, (price, _prov) in rh_daily.quote_prices(stocks).items():
+                px[f"stock:{sym}"] = price
         except Exception:
             pass
+        missing = [x for x in stocks if f"stock:{x}" not in px]
+        if missing:   # Yahoo, not Robinhood: quote.v1 gave no price for these
+            try:
+                import yfinance as yf
+                df = yf.download(" ".join(missing), period="1d", interval="1m",
+                                 progress=False, threads=True)["Close"]
+                if hasattr(df, "columns"):
+                    for s in missing:
+                        try:
+                            v = df[s].dropna()
+                            if len(v):
+                                px[f"stock:{s}"] = float(v.iloc[-1])
+                                px[f"yahoo:stock:{s}"] = 1.0   # marks a Yahoo price: the alert text says so
+                        except Exception:
+                            pass
+                elif len(df.dropna()):
+                    px[f"stock:{missing[0]}"] = float(df.dropna().iloc[-1])
+                    px[f"yahoo:stock:{missing[0]}"] = 1.0
+            except Exception:
+                pass
     if cryptos:
         for sym, d in symmod.cg_prices(cryptos).items():
             if d.get("usd"):
@@ -94,6 +104,8 @@ def main() -> int:
                 if alerted.get(k):
                     return
                 alerted[k] = bookmod.now_et()
+                if px.get(f"yahoo:{ac}:{sym}"):
+                    msg += "\n(price source: Yahoo, not Robinhood: quote.v1 had no price)"
                 tg(msg)
                 print(f"ALERT {k}: {msg.splitlines()[0]}")
                 fired += 1

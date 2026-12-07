@@ -15,7 +15,6 @@ from pathlib import Path
 import numpy as np, pandas as pd
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import yfinance as yf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chartlib                              # noqa: E402
@@ -37,7 +36,8 @@ def straddle(ticker: str):
     spot, spot_src = spotsrc.live_spot(ticker)
     if spot is None:
         raise ValueError(spot_src)
-    tk = yf.Ticker(ticker)
+    from lib import rh_options
+    tk, _chain_spot, chain_src = rh_options.open_chain(ticker)   # Robinhood chain; Yahoo only as its labelled fallback
     exps = tk.options
     if not exps:
         raise ValueError("no options")
@@ -56,27 +56,30 @@ def straddle(ticker: str):
     c = calls.loc[calls["d"].idxmin()]; p = puts.loc[puts["d"].idxmin()]
     strad = _mid(c) + _mid(p)
     em = strad / spot
-    # derive ATM IV from the straddle price (robust after-hours; yfinance IV is 0 when closed):
+    # derive ATM IV from the straddle price (robust after-hours; chain IV is 0/stale when closed):
     # ATM straddle ≈ 0.7979 · S · σ · sqrt(T) → σ = straddle / (0.7979·S·sqrt(T))
     T = max(dte, 1) / 365.0
     iv = float(strad / (0.7979 * spot * math.sqrt(T))) if spot and strad else 0.0
     # earnings within window?
     edate = None
-    try:
-        cal = tk.calendar
-        ed = cal.get("Earnings Date") if isinstance(cal, dict) else None
-        if ed: edate = ed[0] if isinstance(ed, (list, tuple)) else ed
-        if hasattr(edate, "date"): edate = edate.date()
+    try:   # next report date: Robinhood marketdata/earnings first; Yahoo calendar only if Robinhood errors (Yahoo, not Robinhood)
+        edate = rh_options.next_earnings(ticker)
     except Exception:
-        pass
+        try:
+            import yfinance as yf
+            cal = yf.Ticker(ticker).calendar
+            ed = cal.get("Earnings Date") if isinstance(cal, dict) else None
+            if ed: edate = ed[0] if isinstance(ed, (list, tuple)) else ed
+            if hasattr(edate, "date"): edate = edate.date()
+        except Exception:
+            pass
     crush = bool(edate and today <= edate <= dt.date.fromisoformat(pick))
-    try:   # the straddle mids' data time = the newer of the two legs' last trades (Yahoo chain, delayed)
+    try:   # the straddle mids' data time = the newer of the two legs' quote times (chain's lastTradeDate column)
         leg_asof = spotsrc.et_hm(max(c["lastTradeDate"], p["lastTradeDate"]))
     except Exception:  # noqa: BLE001
         leg_asof = "time n/a"
     return dict(ticker=ticker, spot=float(spot), spot_src=spot_src, leg_asof=leg_asof,
-                leg_src="Yahoo option chain (not Robinhood, delayed) bid/ask mid" if (c.get("bid") and c.get("ask")) else
-                        "Yahoo option chain (not Robinhood, delayed) last trade",
+                leg_src=f"{chain_src} bid/ask mid" if (c.get("bid") and c.get("ask")) else f"{chain_src} last trade",
                 expiry=pick, dte=dte, straddle=float(strad),
                 em=float(em), iv=iv, breakup=float(spot+strad), breakdn=float(spot-strad),
                 strike=float(c["strike"]), earn=str(edate) if edate else None, crush=crush)
@@ -136,7 +139,7 @@ def caption(s, ivr):
     return (f"**{s['ticker']}** straddle ${s['straddle']:.2f} → expected ±{s['em']*100:.1f}% by {s['expiry']} "
             f"({s['dte']}DTE)\nBreakevens ${s['breakdn']:.2f} / ${s['breakup']:.2f} · "
             f"ATM IV {s['iv']*100:.0f}% · IV rank {ivr if ivr is not None else 'building'}{(' ' + v) if v else ''}{warn}\n"
-            f"spot ${s['spot']:.2f} {s['spot_src']} · straddle {s['leg_src']}, last leg trade {s['leg_asof']}")
+            f"spot ${s['spot']:.2f} {s['spot_src']} · straddle {s['leg_src']}, last leg quote {s['leg_asof']}")
 
 
 def flow_names(top):

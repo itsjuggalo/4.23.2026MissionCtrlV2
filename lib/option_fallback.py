@@ -72,6 +72,8 @@ def _quote(bid, ask, last, as_of: float | None, provider: str, label: str):
 
 
 # ── Yahoo (yfinance) ──────────────────────────────────────────────────────────
+# KEPT: this IS the labelled fallback leg behind Robinhood (price_guard tries the Robinhood mark first, then this chain),
+# labelled "Yahoo · not Robinhood". It is never read while Robinhood answers.
 _YF_CACHE: dict[tuple, tuple[float, object]] = {}
 
 

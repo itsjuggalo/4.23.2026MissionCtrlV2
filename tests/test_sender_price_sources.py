@@ -12,18 +12,19 @@ sys.path.insert(0, str(ROOT / "lib"))
 def test_max_pain_caption_names_spot_source_and_chain_time():
     import max_pain as M
     r = dict(ticker="SPY", spot=763.67, spot_src="src Robinhood 09:35 ET", chain_asof="10-22 16:14 ET", mp=770.0,
-             expiry="2026-11-20", dte=29, basis="OI", call_oi=1, put_oi=2)
+             expiry="2026-11-20", dte=29, basis="OI", call_oi=1, put_oi=2,
+             chain_src="Robinhood option chain")
     cap = M.caption(r)
-    assert "spot src Robinhood 09:35 ET" in cap and "Yahoo option chain (not Robinhood" in cap and "10-22 16:14 ET" in cap
+    assert "spot src Robinhood 09:35 ET" in cap and "Robinhood option chain" in cap and "10-22 16:14 ET" in cap
 
 
 def test_straddle_caption_names_spot_and_leg_sources():
     import straddle_cards as S
     s = dict(ticker="SPY", straddle=19.39, em=0.025, expiry="2026-11-06", dte=15, breakdn=744.28, breakup=783.06, iv=0.16,
-             crush=False, spot=763.67, spot_src="src Robinhood 09:55 ET", leg_src="Yahoo option chain (not Robinhood, delayed) bid/ask mid",
+             crush=False, spot=763.67, spot_src="src Robinhood 09:55 ET", leg_src="Robinhood option chain bid/ask mid",
              leg_asof="10-22 09:54 ET")
     cap = S.caption(s, None)
-    assert "spot $763.67 src Robinhood 09:55 ET" in cap and "last leg trade 10-22 09:54 ET" in cap
+    assert "spot $763.67 src Robinhood 09:55 ET" in cap and "last leg quote 10-22 09:54 ET" in cap
 
 
 def test_spot_unavailable_fails_closed(monkeypatch):

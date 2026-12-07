@@ -13,7 +13,7 @@ The strike with the LOWEST total payout = max pain = the "pin"/price magnet into
 Plots the pain curve vs strike, marks the max-pain strike (the min) and current spot.
 Caption: max pain $X vs spot $Y + "price magnet into OpEx".
 
-OI basis: yfinance openInterest. OI only refreshes ~once daily (pre-market) and reads 0
+OI basis: Robinhood chain openInterest (prior-day count; Yahoo only as a labelled fallback). OI only refreshes ~once daily (pre-market) and reads 0
 after hours — when the chain's OI is empty we fall back to live VOLUME as the weighting
 proxy and clearly label the chart "(VOL proxy)". Best signal = run pre-market with real OI.
 
@@ -31,7 +31,6 @@ from pathlib import Path
 import numpy as np
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import yfinance as yf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chartlib                              # noqa: E402
@@ -60,7 +59,8 @@ def pick_expiry(exps: list[str], today: dt.date) -> tuple[str, int]:
 
 
 def _chain_asof(calls, puts) -> str:
-    """Data time of the Yahoo chain = its newest contract trade (lastTradeDate), in ET."""
+    """Data time of the chain = its newest contract quote time (lastTradeDate column: Robinhood `updated_at`, or Yahoo's
+    last trade on the labelled fallback), in ET."""
     try:
         ts = max(x for x in list(calls["lastTradeDate"]) + list(puts["lastTradeDate"]) if x is not None)
         return spotsrc.et_hm(ts)
@@ -70,11 +70,12 @@ def _chain_asof(calls, puts) -> str:
 
 def compute(ticker: str):
     # audit 2026-10-22: the spot shown comes from price_guard (Robinhood first) with its source + data time;
-    # no fresh spot → no card (fail closed). The chain stays Yahoo, labelled with its own data time.
+    # no fresh spot → no card (fail closed). The chain is Robinhood (Yahoo only as a labelled fallback), with its own data time.
     spot, spot_src = spotsrc.live_spot(ticker)
     if spot is None:
         raise ValueError(spot_src)
-    tk = yf.Ticker(ticker)
+    from lib import rh_options
+    tk, _chain_spot, chain_src = rh_options.open_chain(ticker)
     exps = tk.options
     if not exps:
         raise ValueError("no options")
@@ -89,7 +90,7 @@ def compute(ticker: str):
             d[float(strike)] += float(v)
         return d
 
-    # Prefer OI, but only if it's genuine two-sided open interest. yfinance OI is stale/empty
+    # Prefer OI, but only if it's genuine two-sided open interest. chain OI is stale/empty
     # after-hours and refreshes pre-market — a few stray contracts (e.g. callOI=7, putOI=0) is
     # NOT a usable distribution and would pin max-pain to a grid edge. Require both sides to
     # clear a floor; otherwise fall back to live two-sided VOLUME (clearly labeled).
@@ -122,7 +123,7 @@ def compute(ticker: str):
         pain[K] = total
 
     mp_strike = min(pain, key=pain.get)           # min total payout = max pain
-    return dict(ticker=ticker, spot=spot, spot_src=spot_src, chain_asof=_chain_asof(calls, puts),
+    return dict(ticker=ticker, spot=spot, spot_src=spot_src, chain_src=chain_src, chain_asof=_chain_asof(calls, puts),
                 expiry=expiry, dte=dte, basis=basis,
                 strikes=grid, pain=pain, mp=mp_strike,
                 coi=coi, poi=poi,
@@ -192,8 +193,8 @@ def caption(r) -> str:
             + ("Price magnet into OpEx: dealers pin toward where the fewest options pay out. " if _near(r)
                else "More than 1% from spot — too far to treat as a magnet. ")
             + f"basis {basis} · call {r['call_oi']:,} / put {r['put_oi']:,}\n"
-            + f"spot {r['spot_src']} · {basis} from the Yahoo option chain (not Robinhood; OI = prior-day count), "
-              f"last chain trade {r['chain_asof']}")
+            + f"spot {r['spot_src']} · {basis} from the {r.get('chain_src') or 'option-chain source n/a'} (OI = prior-day count), "
+              f"last chain quote {r['chain_asof']}")
 
 
 def flow_names(top: int) -> list[str]:

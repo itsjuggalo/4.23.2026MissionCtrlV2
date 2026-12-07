@@ -11,7 +11,7 @@ Composers (one PNG = the whole message):
     scorecard_card(spec)  book P&L bar + best/worst mini-charts + grade rows
     selftest()            render one of each to /tmp (healthcheck)
 
-Data: yfinance OHLC (cached per-process). Indicators via pandas ewm/rolling.
+Data: Robinhood daily bars via lib/rh_daily (Yahoo labelled fallback), cached per-process. Indicators via pandas ewm/rolling.
 """
 from __future__ import annotations
 
@@ -63,14 +63,24 @@ def _out(name: str) -> str:
 
 # ── data ──────────────────────────────────────────────────────────────────────
 def ohlc(symbol: str, days: int = 45, interval: str = "1d"):
-    """OHLCV DataFrame via yfinance (per-process cached). None on failure."""
+    """OHLCV DataFrame (per-process cached). None on failure. Daily bars: Robinhood (lib/rh_daily), Yahoo only as its
+    labelled fallback (source label in df.attrs["source"]). Intraday (5m/1h): Yahoo, not Robinhood: this module's
+    intraday frames carry volume (lit-only on Robinhood) and are only a last-price fallback."""
     key = (symbol.upper(), days, interval)
     if key in _OHLC_CACHE:
         return _OHLC_CACHE[key]
     try:
-        import yfinance as yf
-        period = f"{max(days, 5)}d" if interval.endswith(("m", "h")) else f"{max(days, 5) + 10}d"
-        df = yf.Ticker(symbol).history(period=period, interval=interval)
+        if interval == "1d":
+            from lib import rh_daily
+            df, src = rh_daily.daily(symbol, f"{max(days, 5) + 10}d")
+            if src.startswith("Robinhood"):   # during the regular session add today's PARTIAL bar (labelled); never after the close
+                df, part = rh_daily.partial_today(df, symbol)
+                if part:
+                    src += f" + {part}"
+        else:
+            import yfinance as yf
+            df = yf.Ticker(symbol).history(period=f"{max(days, 5)}d", interval=interval)
+            src = f"Yahoo {interval} bars (not Robinhood: intraday)"
         if df is None or len(df) < 3:
             _OHLC_CACHE[key] = None
             return None
@@ -79,6 +89,7 @@ def ohlc(symbol: str, days: int = 45, interval: str = "1d"):
             _OHLC_CACHE[key] = None
             return None
         df = df.tail(days + 5)
+        df.attrs["source"] = src
         _OHLC_CACHE[key] = df
         return df
     except Exception:
@@ -86,8 +97,21 @@ def ohlc(symbol: str, days: int = 45, interval: str = "1d"):
         return None
 
 
+def _quote_v1_price(symbol: str):
+    """Live price from quote.v1 (Robinhood first, per price_guard); None when it has no price."""
+    try:
+        import price_guard
+        q = (price_guard.QC.get_canonical_quotes([symbol]) or [None])[0] or {}
+        return float(q["price"]) if q.get("price") is not None else None
+    except Exception:
+        return None
+
+
 def last_price(symbol: str):
-    df = ohlc(symbol, days=5, interval="5m")
+    p = _quote_v1_price(symbol)        # quote.v1: Robinhood first (market-data rule §1)
+    if p is not None:
+        return p
+    df = ohlc(symbol, days=5, interval="5m")   # fallback: Yahoo 5m (not Robinhood)
     if df is None:
         df = ohlc(symbol, days=5, interval="1d")
     try:
