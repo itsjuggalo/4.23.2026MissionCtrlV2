@@ -217,6 +217,17 @@ def load_liveflows(start: datetime, end: datetime, status: dict) -> list[dict]:
     return rows
 
 
+def _bb_money(r: dict) -> str:
+    """The BullBears premium as the feed gives it. A field the feed left out is never shown as $0 (Mike 12-07: no
+    placeholder zero): the 11/02 rows carry only valueDifference (bull minus bear), so that is what shows."""
+    bull, bear = r.get("bullishValue"), r.get("bearishValue")
+    if bull is not None and bear is not None:
+        return f"bull {_m(_num(bull))} vs bear {_m(_num(bear))}"
+    if r.get("valueDifference") is not None:
+        return f"bull minus bear {_m(_num(r['valueDifference']))} (the feed gives no bull / bear split)"
+    return "no premium in the feed"
+
+
 def bullbears(sym: str, stale: list[str] | None = None) -> list[str]:
     """FG / FG2 BullBears lines for one ticker. A stale node (file not written today, or FG2 'today' empty so only an
     older day exists) is not a verdict: with `stale` given its line goes there, worded as stale, not into the result."""
@@ -246,9 +257,8 @@ def bullbears(sym: str, stale: list[str] | None = None) -> list[str]:
                 last = datetime.fromtimestamp(int(days[-1]), ET).strftime("%m/%d")
                 when = "STALE: node empty today, last day " + last
                 r2 = d2[days[-1]].get(sym) if isinstance(d2[days[-1]], dict) else None
-    read2 = (f"{'🟢 bullish' if r2.get('isBullish') else '🔴 bearish'} · bull {_m(_num(r2.get('bullishValue')))} vs "
-             f"bear {_m(_num(r2.get('bearishValue')))} · rank {r2.get('Rank')} · {r2.get('count')} flows"
-             if isinstance(r2, dict) else "not listed")
+    read2 = (f"{'🟢 bullish' if r2.get('isBullish') else '🔴 bearish'} · {_bb_money(r2)} · rank {r2.get('Rank')} · "
+             f"{r2.get('count')} flows" if isinstance(r2, dict) else "not listed")
     if last and stale is not None:
         stale.append(f"FG2 BullBears STALE (node empty today; last day {last} " +
                      (f"said {read2.replace('🟢 ', '').replace('🔴 ', '')}; not used)" if isinstance(r2, dict)

@@ -88,3 +88,11 @@ def test_render_names_every_source_and_empty_ones():
     assert "premium $1.00M–any" in out and "→ #flow-huge]" in out
     assert "No FlowGreeks signals matched" in F.render([], status, kind="fg2", ticker=None, lo=None, hi=None,
                                                         since=since)
+
+
+
+def test_bullbears_money_never_shows_a_missing_field_as_zero():
+    assert F._bb_money({"bullishValue": 1_200_000, "bearishValue": 300_000}) == "bull $1.20M vs bear $300K"
+    got = F._bb_money({"Rank": -21, "Symbol": "SOXL", "count": 2, "isBullish": 0, "valueDifference": -224000})
+    assert got == "bull minus bear -$224K (the feed gives no bull / bear split)" and "$0" not in got
+    assert F._bb_money({"Rank": 3}) == "no premium in the feed"
