@@ -21,7 +21,21 @@ SYNTH_TOKEN = (Path.home() / ".openclaw" / "secrets" / "discord_synthcontrol_tok
 CHANNEL = "price-checker"
 
 
+PX_SRC: dict[str, str] = {}   # ticker -> "Robinhood" | "Yahoo, not Robinhood" (named in the alert text)
+
+
 def _last(t: str):
+    """Price for the alert check: quote.v1 via price_guard.fresh (Robinhood first, send-guarded). Yahoo 5m/daily only as the
+    labelled fallback when Robinhood has no fresh answer (RH switch 2026-12-07)."""
+    try:
+        import price_guard
+        q = price_guard.fresh([t]).get(t.upper()) or {}
+        if q.get("ok") and q.get("provider") == "robinhood" and q.get("price") is not None:
+            PX_SRC[t] = "Robinhood"
+            return float(q["price"])
+    except Exception:
+        pass
+    PX_SRC[t] = "Yahoo, not Robinhood"
     try:
         import yfinance as yf
         i = yf.Ticker(t).history(period="1d", interval="5m")
@@ -60,7 +74,7 @@ def main() -> None:
         arrow = "🔺" if a["direction"] == "above" else "🔻"
         note = f" — {a['note']}" if a.get("note") else ""
         msg = (f"🔔 **PRICE ALERT** {arrow} **{a['ticker']}** crossed "
-               f"**${a['price']:,.2f}** (now ${p:,.2f}){note}")
+               f"**${a['price']:,.2f}** (now ${p:,.2f}{'' if PX_SRC.get(a['ticker']) == 'Robinhood' else ' · ' + PX_SRC.get(a['ticker'], 'Yahoo, not Robinhood')}){note}")
         if cid:
             oc.post_message_bot(cid, SYNTH_TOKEN, content=msg)
         try:   # trading lane (was tg_brief → SpaceCoast daily_briefs) — 2026-09-28

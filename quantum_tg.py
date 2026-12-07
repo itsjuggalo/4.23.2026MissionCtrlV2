@@ -561,33 +561,77 @@ def greeks():
     return join(*lines)
 
 
-def _close_tape():
-    """SPY/QQQ/IWM/VIX close + day % (yfinance daily). None on failure."""
+def _rh_close(sym, _now=None):
+    """(price, day %, as_of ISO) for today's regular-session close of a stock/ETF from quote.v1 (Robinhood; change vs the
+    prior regular close), or None when Robinhood did not answer / the print is not from today (RH switch 2026-12-07)."""
     try:
-        import yfinance as yf
-        df = yf.download(["SPY", "QQQ", "IWM", "^VIX"], period="5d", interval="1d",
-                         progress=False, auto_adjust=False, threads=False)["Close"]
-        df = df.dropna(how="all")
-        if len(df) < 2:
+        import price_guard
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        et = ZoneInfo("America/New_York")
+        # Rule 16: from the session close until 20:00 ET Robinhood's last trade is the pre-auction print, not the official
+        # close, so the close tape comes from Yahoo's daily close (labelled "not Robinhood") in that window (quantum_eod runs 16:08).
+        try:
+            import sys as _sys
+            _sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+            from pipeline.market_clock import clock as _mc
+            _n = _now or datetime.now(et)
+            if _mc.is_trading_day(_n.date()) and _mc.session_close(_n.date()) <= _n < _n.replace(hour=20, minute=0, second=0, microsecond=0):
+                return None
+        except Exception:
+            pass
+        q = (price_guard.QC.get_canonical_quotes([sym]) or [None])[0] or {}
+        if q.get("price") is None or (q.get("source") or {}).get("provider") != "robinhood" or not q.get("as_of"):
             return None
+        if datetime.fromisoformat(str(q["as_of"])).astimezone(et).date() != datetime.now(et).date():
+            return None
+        pct = (q.get("change") or {}).get("pct")
+        return (float(q["price"]), float(pct), str(q["as_of"])) if isinstance(pct, (int, float)) else None
+    except Exception:
+        return None
+
+
+def _close_tape():
+    """SPY/QQQ/IWM/VIX close + day %. SPY/QQQ/IWM: Robinhood quote.v1 first; VIX: Robinhood index first (R48). Yahoo daily
+    close only for whatever Robinhood did not answer, each labelled "not Robinhood" (RH switch 2026-12-07). None on failure."""
+    try:
+        import price_guard
+        rh = {s: _rh_close(s) for s in ("SPY", "QQQ", "IWM")}
+        v = price_guard.index_quote("^VIX")
+        v_rh = bool(v and v["source"] == "Robinhood index")
+        need = [s for s, x in rh.items() if x is None] + ([] if v_rh else ["^VIX"])
+        df, sess = None, ""
+        if need:   # one yfinance download covers every symbol Robinhood missed
+            import yfinance as yf
+            df = yf.download(need, period="5d", interval="1d", progress=False, auto_adjust=False, threads=False)["Close"]
+            df = df.dropna(how="all")
+            if len(df) < 2:
+                return None
+            sess = df.index[-1]
+            sess = sess.strftime("%m-%d") if hasattr(sess, "strftime") else str(sess)[5:10]
         out = []
         for sym, label in (("SPY", "SPY"), ("QQQ", "QQQ"), ("IWM", "IWM"), ("^VIX", "VIX")):
-            c, pv = float(df[sym].iloc[-1]), float(df[sym].iloc[-2])
-            pct = (c / pv - 1) * 100 if pv else 0.0
+            if sym == "^VIX" and v_rh:
+                pct = f" ({v['pct']:+.1f}%)" if isinstance(v.get("pct"), (int, float)) else ""
+                out.append(f"VIX {v['price']:.1f}{pct}")
+                continue
+            if rh.get(sym):
+                c, pct, _ = rh[sym]
+            else:
+                c, pv = float(df[sym].iloc[-1]), float(df[sym].iloc[-2])
+                pct = (c / pv - 1) * 100 if pv else 0.0
             out.append(f"{label} {c:,.0f} ({pct:+.1f}%)" if label != "VIX" else f"VIX {c:.1f} ({pct:+.1f}%)")
-        # audit 2026-10-22: name the source and the data time (the session the daily close belongs to)
-        sess = df.index[-1]
-        sess = sess.strftime("%m-%d") if hasattr(sess, "strftime") else str(sess)[5:10]
-        yahoo = " · Yahoo daily close (not Robinhood), session {} 16:00 ET".format(sess)
-        # VIX: Robinhood's index first (DECISIONS R48); the rest of the tape stays Yahoo
-        import price_guard
-        v = price_guard.index_quote("^VIX")
-        if v and v["source"] == "Robinhood index":
-            pct = f" ({v['pct']:+.1f}%)" if isinstance(v.get("pct"), (int, float)) else ""
-            out[-1] = f"VIX {v['price']:.1f}{pct}"
-            return (" · ".join(out) + f" · SPY/QQQ/IWM: Yahoo daily close (not Robinhood), session {sess} 16:00 ET"
-                    f" · VIX: Robinhood index, data time {str(v['as_of'])[:16].replace('T', ' ')} ET")
-        return " · ".join(out) + yahoo
+        notes = []
+        got = {s: x for s, x in rh.items() if x}
+        if got:
+            notes.append(f"{'/'.join(got)}: Robinhood quote.v1 regular close, data time "
+                         f"{max(x[2] for x in got.values())[:16].replace('T', ' ')} ET")
+        y_etf = [s for s in rh if rh[s] is None]
+        if y_etf:
+            notes.append(f"{'/'.join(y_etf)}: Yahoo daily close (not Robinhood), session {sess} 16:00 ET")
+        notes.append(f"VIX: Robinhood index, data time {str(v['as_of'])[:16].replace('T', ' ')} ET" if v_rh
+                     else f"VIX: Yahoo daily close (not Robinhood), session {sess} 16:00 ET")
+        return " · ".join(out) + " · " + " · ".join(notes)
     except Exception:
         return None
 

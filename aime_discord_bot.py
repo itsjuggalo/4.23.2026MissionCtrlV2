@@ -256,8 +256,21 @@ def _card_ticker(msg) -> str:
     return "?"
 
 
+_PX_SRC: dict[str, str] = {}   # ticker -> "Robinhood" | "Yahoo, not Robinhood" (named in the grade reply)
+
+
 def _last_price(ticker: str):
-    """Live underlying price (yfinance). None on failure."""
+    """Live underlying price: quote.v1 via price_guard.fresh (Robinhood first, send-guarded); Yahoo 5m/daily only as the
+    labelled fallback (RH switch 2026-12-07). None on failure."""
+    try:
+        import price_guard
+        q = price_guard.fresh([ticker]).get(ticker.upper()) or {}
+        if q.get("ok") and q.get("provider") == "robinhood" and q.get("price") is not None:
+            _PX_SRC[ticker.upper()] = "Robinhood"
+            return float(q["price"])
+    except Exception:
+        pass
+    _PX_SRC[ticker.upper()] = "Yahoo, not Robinhood"
     try:
         import yfinance as yf
         i = yf.Ticker(ticker).history(period="1d", interval="5m")
@@ -288,15 +301,16 @@ def _grade_ticker(ticker: str) -> str:
     now = _last_price(t)
     if not now:
         return f"📊 {t}: couldn't fetch a live price right now."
+    src = "" if _PX_SRC.get(t) == "Robinhood" else f" ({_PX_SRC.get(t, 'Yahoo, not Robinhood')})"
     if entry and rec:
         move = (now - entry) / entry * 100
         is_call = str(rec.get("type", "C")).upper().startswith("C")
         fav = move if is_call else -move
         arrow = "🟢" if fav >= 0 else "🔴"
-        return (f"📊 **GRADE — {t}**\nPicked at ${entry:,.2f} → now ${now:,.2f} = "
+        return (f"📊 **GRADE — {t}**\nPicked at ${entry:,.2f} → now ${now:,.2f}{src} = "
                 f"**{move:+.1f}%** underlying\n{arrow} {'favorable' if fav >= 0 else 'against'} the "
                 f"{'bullish' if is_call else 'bearish'} pick (**{fav:+.1f}%** in your direction)")
-    return (f"📊 **{t}** ${now:,.2f} — not in today's pick log, no entry to grade against. "
+    return (f"📊 **{t}** ${now:,.2f}{src} — not in today's pick log, no entry to grade against. "
             f"Use `/ticker {t}` for a fresh read.")
 
 

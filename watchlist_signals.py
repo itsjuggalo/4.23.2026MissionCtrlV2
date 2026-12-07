@@ -101,12 +101,113 @@ def score_swing(ind):
     return round(min(10.0, pts), 1), direction
 
 
+def _rh_daily_df(ticker, days=84, _fetch=None):
+    """Last ~120 calendar days (~84 sessions) of Robinhood daily bars as a yfinance-shaped OHLCV frame (shared loader
+    lib/daily_bars). None when Robinhood does not answer (caller falls back to Yahoo, labelled)."""
+    import pandas as pd
+    try:
+        if _fetch is None:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from lib.daily_bars import fetch_daily as _fetch
+        rows, src = _fetch([ticker], days=days, workers=1)
+    except Exception:
+        return None
+    bs = rows.get(ticker)
+    if not bs or not str(src.get(ticker, "")).lower().startswith("robinhood"):
+        return None
+    return pd.DataFrame({"Open": [b["o"] for b in bs], "High": [b["h"] for b in bs], "Low": [b["l"] for b in bs],
+                         "Close": [b["c"] for b in bs], "Volume": [b["v"] for b in bs]},
+                        index=pd.DatetimeIndex([pd.Timestamp(b["t"][:10]) for b in bs]))
+
+
+def _fundamentals(ticker):
+    """Today's open/high/low/volume + market_date from Robinhood fundamentals/<SYM>/ (read-only keeper token, never printed).
+    None on any failure."""
+    import urllib.request
+    tok = Path.home() / ".openclaw" / "secrets" / "robinhood-brokerage-token.txt"
+    try:
+        req = urllib.request.Request(f"https://api.robinhood.com/fundamentals/{ticker.upper()}/",
+                                     headers={"Authorization": "Bearer " + tok.read_text().strip(), "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            f = json.load(r)
+        return {"market_date": f.get("market_date"), **{k: float(f[k]) for k in ("open", "high", "low", "volume")}}
+    except Exception:
+        return None
+
+
+def _with_partial(df, ticker, now=None, _quote=None, _is_open=None, _fund=None):
+    """During the regular session Robinhood's daily series ends at the PRIOR session (today's bar posts hours after 16:00),
+    so score/direction/entry would use yesterday's close. Append today's PARTIAL bar from the quote.v1 price - only while the
+    market calendar says the regular session is open now (holidays/early closes via pipeline/market_clock; never weekday +
+    16:00), the series stops before today, and the quote's own as_of is today. After 16:00 nothing is appended: Robinhood's
+    last trade is the pre-auction print, not the official close (DATA_SOURCES.md), so the series ends at the prior session.
+    Returns (df, partial_label_or_None)."""
+    import pandas as pd
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    now = now or datetime.now(et)
+    try:
+        if _is_open is None:
+            sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+            from pipeline.market_clock import clock as _mc
+            _is_open = _mc.is_open
+        if not _is_open(now) or df.index[-1].date() >= now.date():
+            return df, None
+        if _quote is None:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import price_guard
+            def _quote(t):
+                q = (price_guard.QC.get_canonical_quotes([t]) or [None])[0] or {}
+                ok = (q.get("source") or {}).get("provider") == "robinhood" and q.get("price") is not None and q.get("as_of")
+                return (float(q["price"]), str(q["as_of"])) if ok else None
+        got = _quote(ticker)
+        if not got or datetime.fromisoformat(got[1]).astimezone(et).date() != now.date():
+            return df, None
+        px, as_of = got
+        f = (_fund or _fundamentals)(ticker)
+        if f and f.get("market_date") == now.date().isoformat():
+            o, hi, lo, v, how = f["open"], max(f["high"], px), min(f["low"], px), f["volume"], "O/H/L/V from fundamentals"
+        else:   # fundamentals failed or are not today's: flat bar (understates ATR/ADX) - said in the label
+            o = hi = lo = px; v = 0.0; how = "FLAT bar (fundamentals unavailable: ATR/ADX understated)"
+        row = pd.DataFrame({"Open": [o], "High": [hi], "Low": [lo], "Close": [px], "Volume": [v]},
+                           index=pd.DatetimeIndex([pd.Timestamp(now.date())]))
+        return pd.concat([df, row]), f"partial today bar, close quote.v1 {as_of[11:16]} ET, {how}"
+    except Exception:
+        return df, None
+
+
+def _expected_session(now=None):
+    """The session whose bar a run NOW should be computed on: today from 16:00 ET on a trading day, else the previous trading day."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+    from pipeline.market_clock import clock as mc
+    now = now or datetime.now(ZoneInfo("America/New_York"))
+    d = now.date()
+    return d if (mc.is_trading_day(d) and now.hour >= 16) else mc.previous_trading_day(d)
+
+
 def swing_signals(tickers):
     import yfinance as yf
     out = []
     for t in tickers:
         try:
-            df = yf.Ticker(t).history(period="120d", interval="1d").dropna()
+            df, src = _rh_daily_df(t), "Robinhood daily"
+            part = None
+            if df is not None:
+                df, part = _with_partial(df, t)
+                src = f"Robinhood daily + {part}" if part else f"Robinhood daily, last bar {df.index[-1].date()}"
+            if df is not None and part is None:
+                try:   # rule 24: a post-close run needs the session that just closed; Robinhood's bar posts ~hours later
+                    if df.index[-1].date() < _expected_session():
+                        df = None
+                        src = "Yahoo daily (not Robinhood: its bar for the just-closed session has not posted)"
+                except Exception:
+                    pass
+            if df is None:   # Robinhood did not answer: Yahoo daily, labelled "not Robinhood" on the row
+                df = yf.Ticker(t).history(period="120d", interval="1d").dropna()
+                src = src if src.startswith("Yahoo") else "Yahoo daily (not Robinhood)"
             if len(df) < 50:
                 continue
             ind = _indicators(df)
@@ -116,7 +217,7 @@ def swing_signals(tickers):
             hiconv = score >= HICONV_SCORE
             entry = round(ind["last"], 2)
             out.append({"symbol": t, "dir": direction, "score": score, "entry": entry,
-                        "hiConv": hiconv})
+                        "hiConv": hiconv, "src": src})
         except Exception as e:
             print(f"  swing {t}: {e}", file=sys.stderr)
     out.sort(key=lambda r: r["score"], reverse=True)
@@ -124,7 +225,9 @@ def swing_signals(tickers):
 
 
 def day_signals(tickers):
-    """1-min momentum read → conf(0-100) + edge%. Status=WATCHING (no positions; auto-exec off)."""
+    """1-min momentum read → conf(0-100) + edge%. Status=WATCHING (no positions; auto-exec off).
+    KEPT ON YAHOO (RH switch 2026-12-07): Robinhood serves no 1-minute bars (5-minute minimum), and the read below is defined
+    on 1-minute bars; rows are labelled "Yahoo 1m (not Robinhood)"."""
     import yfinance as yf
     out = []
     for t in tickers:
@@ -152,7 +255,7 @@ def day_signals(tickers):
             recent = df["Close"].astype(float)
             edge = abs(round((recent.iloc[-1] / recent.iloc[-15] - 1) * 100, 2)) if len(recent) >= 15 else 0.0
             out.append({"symbol": t, "dir": direction, "conf": conf, "edge": edge,
-                        "entry": round(last, 2), "status": "WATCHING"})
+                        "entry": round(last, 2), "status": "WATCHING", "src": "Yahoo 1m (not Robinhood: no 1-minute bars)"})
         except Exception as e:
             print(f"  day {t}: {e}", file=sys.stderr)
     out.sort(key=lambda r: r["conf"], reverse=True)

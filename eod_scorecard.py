@@ -103,16 +103,32 @@ def _quote_v1(ticker: str, now: datetime | None = None):
         return None, None
 
 
+def _after_close_before_official(now: datetime | None = None) -> bool:
+    """True on a trading day from the session close until 20:00 ET. In that window Robinhood's last trade is the 15:59:59
+    pre-auction print, NOT the official close (DATA_SOURCES.md), so a close must not come from quote.v1 (Rule 16): it comes from
+    Yahoo's daily close, labelled "not Robinhood". Calendar-aware (early closes, holidays)."""
+    now = (now or datetime.now(ET)).astimezone(ET)
+    try:
+        sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+        from pipeline.market_clock import clock as mc
+        if not mc.is_trading_day(now.date()):
+            return False
+        return mc.session_close(now.date()) <= now < now.replace(hour=20, minute=0, second=0, microsecond=0)
+    except Exception:
+        return False
+
+
 def _last(ticker: str):
     """Today's price for grading. Chain (market-data §1/§3, sweep 2026-10-23 — Yahoo-only missed 33 rows in a week):
     quote.v1 (Robinhood → Yahoo) → yfinance 5m → yfinance 1d. The answering source lands in PX_SRC."""
-    px, src = _quote_v1(ticker)
+    after_close = _after_close_before_official()
+    px, src = (None, None) if after_close else _quote_v1(ticker)
     if px is not None:
         PX_SRC[ticker] = src
         return px
     try:
         import yfinance as yf
-        i = yf.Ticker(ticker).history(period="1d", interval="5m")
+        i = yf.Ticker(ticker).history(period="1d", interval="5m") if not after_close else []   # after 16:00: official daily close first
         if len(i):
             PX_SRC[ticker] = "Yahoo 5m (not Robinhood)"
             return float(i["Close"].iloc[-1])
@@ -129,7 +145,10 @@ def _src_footer() -> str:
     """'Robinhood ×9 · Yahoo 5m (not Robinhood) ×1' over the prices this run used."""
     from collections import Counter
     c = Counter(PX_SRC.values())
-    return " · ".join(f"{k} ×{n}" for k, n in c.most_common()) or "no price fetched"
+    out = " · ".join(f"{k} ×{n}" for k, n in c.most_common()) or "no price fetched"
+    if BAR_SRC:   # alert-time 5m bars (alert price / triggered?) name their own source
+        out += " · alert bars: " + " · ".join(f"{k} ×{n}" for k, n in Counter(BAR_SRC.values()).most_common())
+    return out
 
 
 CRYPTO_SYMS = {"BTC", "ETH", "SOL"}   # setup_scanner/explosion_score's --crypto universe
@@ -185,6 +204,72 @@ def _grade_picks():
     return out
 
 
+BAR_SRC: dict[str, str] = {}   # symbol -> which source answered the 5m price bars (named in the footer)
+_RH_TOKEN = Path.home() / ".openclaw" / "secrets" / "robinhood-brokerage-token.txt"   # keeper's read-only token
+
+
+_RH5: dict[str, list] = {}   # per-run cache: symbol -> today's Robinhood 5m bars (one read per symbol, however many callers)
+
+
+def _parse_5m(rows) -> list:
+    return [{"t": datetime.fromisoformat(h["begins_at"].replace("Z", "+00:00")).astimezone(ET),
+             "o": float(h["open_price"]), "h": float(h["high_price"]), "l": float(h["low_price"]),
+             "c": float(h["close_price"])} for h in rows if not h.get("interpolated")]
+
+
+def _prefetch_5m(symbols, batch: int = 50) -> None:
+    """One Robinhood batch read (`?symbols=`, 5minute, span=day, bounds=extended) per <=50 symbols, filling the per-run cache
+    so the per-symbol readers below make no further calls. Failures leave the cache empty for those symbols."""
+    import json as _json
+    import re
+    import urllib.request
+    syms = sorted({x.upper() for x in symbols if re.match(r"^[A-Z][A-Z0-9.]{0,9}$", x.upper())} - set(_RH5))
+    if not syms or not _RH_TOKEN.exists():
+        return
+    for i in range(0, len(syms), batch):
+        chunk = syms[i:i + batch]
+        try:
+            req = urllib.request.Request(
+                "https://api.robinhood.com/marketdata/historicals/?symbols=" + ",".join(chunk)
+                + "&interval=5minute&span=day&bounds=extended",
+                headers={"Authorization": "Bearer " + _RH_TOKEN.read_text().strip(), "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                results = _json.load(r).get("results") or []
+        except Exception:
+            continue
+        for res in results:
+            if (res or {}).get("symbol"):
+                _RH5[res["symbol"].upper()] = _parse_5m(res.get("historicals") or [])
+
+
+def _rh_5m_today(symbol: str):
+    """Today's 5-minute bars incl. pre-market from Robinhood (read-only; PRICE only - its intraday volume is lit-only and
+    nothing here reads volume): [{t: aware ET datetime, o, h, l, c}], or [] on any failure. Cached per run; callers with a
+    symbol list call _prefetch_5m first so this is one batch read."""
+    sym = symbol.upper()
+    if sym not in _RH5:
+        _prefetch_5m([sym])
+    return _RH5.get(sym, [])
+
+
+def _bars_5m_today(symbol: str):
+    """Robinhood first; yfinance 5m prepost only as the labelled fallback ("Yahoo 5m (not Robinhood)")."""
+    bars = _rh_5m_today(symbol)
+    if bars:
+        BAR_SRC[symbol.upper()] = "Robinhood 5m"
+        return bars
+    try:
+        import yfinance as yf
+        h = yf.Ticker(symbol).history(period="1d", interval="5m", prepost=True)
+        if not len(h):
+            return []
+        BAR_SRC[symbol.upper()] = "Yahoo 5m (not Robinhood)"
+        return [{"t": ix.to_pydatetime(), "o": float(r["Open"]), "h": float(r["High"]), "l": float(r["Low"]),
+                 "c": float(r["Close"])} for ix, r in h.iterrows()]
+    except Exception:
+        return []
+
+
 def _plan_triggered(symbol: str, direction: str, trigger: float, sent_ts: str, grade: str):
     """Did the underlying trade through the plan's entry trigger after the alert went out?
     True / False, or None when intraday bars are unavailable (never guessed). A TRIGGER-grade
@@ -194,15 +279,14 @@ def _plan_triggered(symbol: str, direction: str, trigger: float, sent_ts: str, g
     if symbol.upper() in CRYPTO_SYMS:
         return None
     try:
-        import yfinance as yf
-        h = yf.Ticker(symbol).history(period="1d", interval="5m", prepost=True)
-        if not len(h):
+        bars = _bars_5m_today(symbol)
+        if not bars:
             return None
         sent = datetime.fromisoformat(sent_ts)
-        h = h[h.index >= sent.replace(second=0, microsecond=0)]
-        if not len(h):
+        bars = [b for b in bars if b["t"] >= sent.replace(second=0, microsecond=0)]
+        if not bars:
             return None
-        return bool(h["High"].max() >= trigger) if direction != "SHORT" else bool(h["Low"].min() <= trigger)
+        return bool(max(b["h"] for b in bars) >= trigger) if direction != "SHORT" else bool(min(b["l"] for b in bars) <= trigger)
     except Exception:
         return None
 
@@ -219,18 +303,17 @@ def _alert_context(symbol: str, direction: str, trigger, sent_ts: str, grade: st
     trig = None
     if symbol.upper() not in CRYPTO_SYMS:
         try:
-            import yfinance as yf
-            h = yf.Ticker(symbol).history(period="1d", interval="5m", prepost=True)
-            if len(h):
+            h = _bars_5m_today(symbol)
+            if h:
                 sent = datetime.fromisoformat(sent_ts)
-                at = h[h.index <= sent]
-                if px is None and len(at):
-                    px = float(at["Open"].iloc[-1])
-                after = h[h.index >= sent.replace(second=0, microsecond=0)]
-                if len(after):
+                at = [b for b in h if b["t"] <= sent]
+                if px is None and at:
+                    px = float(at[-1]["o"])
+                after = [b for b in h if b["t"] >= sent.replace(second=0, microsecond=0)]
+                if after:
                     short = direction == "SHORT"
                     through_now = px is not None and (px <= trigger if short else px >= trigger)
-                    crossed = (after["Low"].min() <= trigger) if short else (after["High"].max() >= trigger)
+                    crossed = (min(b["l"] for b in after) <= trigger) if short else (max(b["h"] for b in after) >= trigger)
                     trig = bool(through_now or crossed)
         except Exception:
             pass
@@ -260,6 +343,7 @@ def _grade_scanner_alerts():
         print(f"[eod-scorecard] signal_outcomes read err: {e}", flush=True)
         return []
     out, seen, spot_cache = [], set(), {}
+    _prefetch_5m([r[0] for r in rows if r[0] and r[0].upper() not in CRYPTO_SYMS])
     for symbol, direction, grade, trigger, sent_ts, px_send in rows:
         if not symbol or symbol in seen or not trigger:
             continue
@@ -310,6 +394,7 @@ def _grade_rebound_triggers():
         return []
     today = datetime.now(ET).strftime("%Y-%m-%d")
     out = []
+    _prefetch_5m([k.partition("|")[0] for k in (state.get("sketches") or {})])
     for key, sketch in sorted((state.get("sketches") or {}).items()):
         sym, _, trig_date = key.partition("|")
         if trig_date != today or not sym or not isinstance(sketch, dict):

@@ -19,7 +19,7 @@ import argparse
 import json
 import sys
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -51,7 +51,21 @@ def _bars_1m(sym: str) -> list[tuple[datetime, float]]:
         return []
 
 
-_AS_OF: dict[str, str] = {}   # symbol -> newest 1-min bar time used (the as_of of each % move)
+_AS_OF: dict[str, str] = {}   # symbol -> newest bar time used (the as_of of each % move)
+_SRC: dict[str, str] = {}     # symbol -> "robinhood" | "yahoo" (which bars the move came from)
+
+
+def _rh_bars_5m(syms) -> dict[str, list[tuple[datetime, float]]]:
+    """Today's regular-session 5-minute closes from Robinhood (missionctrl rh_bars.intraday_5m, one batch call) - RH switch
+    2026-12-07. {} on any failure: every symbol then falls back to Yahoo 1-min, labelled "not Robinhood". Price only
+    (Robinhood intraday volume is lit-only; nothing here reads volume)."""
+    try:
+        sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+        from pipeline.decision.lib.rh_bars import intraday_5m
+        out, _err = intraday_5m(list(syms))
+        return out or {}
+    except Exception:
+        return {}
 
 
 def moves_since_2pm() -> dict[str, float]:
@@ -59,20 +73,30 @@ def moves_since_2pm() -> dict[str, float]:
     start = datetime.now(timezone.utc).astimezone(ET).replace(
         hour=13, minute=55, second=0, microsecond=0).astimezone(timezone.utc)
     out = {}
-    for s in ("SPY", "QQQ", "SMH", "TLT"):
-        bars = [(t, c) for t, c in _bars_1m(s) if t >= start]
+    syms = ("SPY", "QQQ", "SMH", "TLT")
+    rh = _rh_bars_5m(syms)
+    for s in syms:
+        # Robinhood 5-minute bars first: the base is the close of the bar that ENDS at 14:00 (starts 13:55); Yahoo 1-min
+        # (labelled "not Robinhood") only when Robinhood has no bars for the symbol. Robinhood has no 1-minute bars.
+        bars = [(t, c) for t, c in rh.get(s, []) if t >= start]
+        src = "robinhood"
+        if not bars:
+            bars = [(t, c) for t, c in _bars_1m(s) if t >= start]
+            src = "yahoo"
         if not bars:
             continue
         base = None
         for t, c in bars:
             et = t.astimezone(ET)
-            if et.hour == 14 and et.minute == 0:
+            if (et.hour == 13 and et.minute == 55 and src == "robinhood") or (et.hour == 14 and et.minute == 0 and src == "yahoo"):
                 base = c
                 break
         base = base if base is not None else bars[0][1]
         last = bars[-1][1]
         out[s] = (last / base - 1) * 100 if base else 0.0
-        _AS_OF[s] = bars[-1][0].strftime("%Y-%m-%dT%H:%M:%SZ")
+        # as_of = the END of the newest bar (bar start + its length): 5 min for Robinhood, 1 min for Yahoo
+        _AS_OF[s] = (bars[-1][0] + timedelta(minutes=5 if src == "robinhood" else 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _SRC[s] = src
     return out
 
 
@@ -93,12 +117,19 @@ def build(send: bool):
 
     tape = (f"SPY {m.get('SPY',0):+.1f}% · QQQ {m.get('QQQ',0):+.1f}% · "
             f"SMH {m.get('SMH',0):+.1f}% · TLT {m.get('TLT',0):+.1f}% (since 2:00)")
-    # market-data §2: a sent number names its source + data time. These % moves are computed from Yahoo 1-min
-    # bars (no free intraday Robinhood bar history here) — labelled "not Robinhood", never a price.
+    # market-data §2: a sent number names its source + data time. These % moves are computed from Robinhood 5-minute
+    # bars; any symbol Robinhood could not serve comes from Yahoo 1-min bars, labelled "not Robinhood". Never a price.
     newest = max(_AS_OF.values()) if _AS_OF else None
     when = (datetime.fromisoformat(newest.replace("Z", "+00:00")).astimezone(ET).strftime("%H:%M ET")
             if newest else "time n/a")
-    tape += f" · src Yahoo 1-min bars, not Robinhood, as of {when}"
+    srcs = set(_SRC.values()) or {"yahoo"}
+    if srcs == {"robinhood"}:
+        tape += f" · src Robinhood 5-min bars, as of {when}"
+    elif srcs == {"yahoo"}:
+        tape += f" · src Yahoo 1-min bars, not Robinhood, as of {when}"
+    else:
+        tape += (f" · src Robinhood 5-min bars (" + "/".join(k for k, v in _SRC.items() if v == "robinhood") + "), Yahoo 1-min bars, not Robinhood ("
+                 + "/".join(k for k, v in _SRC.items() if v == "yahoo") + f"), as of {when}")
     L = [f"🏛️ <b>FOMC REACTION — {verdict.upper()}</b>",
          f"FOMC TAPE (local SPY/QQQ/SMH/TLT move since 14:00 heuristic, not the canonical regime): "
          f"{verdict}",
