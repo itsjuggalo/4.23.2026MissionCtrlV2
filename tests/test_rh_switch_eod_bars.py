@@ -1,4 +1,5 @@
 """eod_scorecard alert-time 5m bars: Robinhood first, Yahoo 5m labelled fallback. No network."""
+import json
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -54,19 +55,45 @@ def test_one_batch_read_and_cache(monkeypatch):
 
 def test_after_close_window_is_calendar_aware():
     et = E.ET
-    assert E._after_close_before_official(datetime(2026, 12, 7, 16, 35, tzinfo=et)) is True      # Mon 16:35: pre-auction print window
-    assert E._after_close_before_official(datetime(2026, 12, 7, 15, 59, tzinfo=et)) is False
-    assert E._after_close_before_official(datetime(2026, 12, 7, 20, 1, tzinfo=et)) is False
-    assert E._after_close_before_official(datetime(2026, 12, 5, 16, 35, tzinfo=et)) is False     # Saturday
-    assert E._after_close_before_official(datetime(2026, 12, 24, 13, 5, tzinfo=et)) is True      # early close 13:00
+    assert E._after_close(datetime(2026, 12, 7, 16, 35, tzinfo=et)) is True      # Mon 16:35
+    assert E._after_close(datetime(2026, 12, 7, 15, 59, tzinfo=et)) is False
+    assert E._after_close(datetime(2026, 12, 7, 21, 0, tzinfo=et)) is True       # no 20:00 cut-off: the official close ends it
+    assert E._after_close(datetime(2026, 12, 5, 16, 35, tzinfo=et)) is False     # Saturday
+    assert E._after_close(datetime(2026, 12, 24, 13, 5, tzinfo=et)) is True      # early close 13:00
 
 
-def test_last_after_close_skips_quote_v1(monkeypatch):
-    monkeypatch.setattr(E, "_after_close_before_official", lambda now=None: True)
-    monkeypatch.setattr(E, "_quote_v1", lambda t, now=None: (_ for _ in ()).throw(AssertionError("quote.v1 must not feed a close")))
+def _yf_stub(monkeypatch, close=354.0):
     import types, pandas as pd
     fake = types.ModuleType("yfinance")
-    fake.Ticker = lambda s: types.SimpleNamespace(history=lambda **k: pd.DataFrame({"Close": [354.0]}))
+    fake.Ticker = lambda s: types.SimpleNamespace(history=lambda **k: pd.DataFrame({"Close": [close]}))
     monkeypatch.setitem(sys.modules, "yfinance", fake)
+
+
+def test_last_after_close_before_official_uses_yahoo(monkeypatch):
+    monkeypatch.setattr(E, "_after_close", lambda now=None: True)
+    monkeypatch.setattr(E, "_official_close", lambda s, d: None)
+    monkeypatch.setattr(E, "_quote_v1", lambda t, now=None: (_ for _ in ()).throw(AssertionError("quote.v1 must not feed a close")))
+    _yf_stub(monkeypatch)
     E.PX_SRC.clear()
     assert E._last("AAPL") == 354.0 and E.PX_SRC["AAPL"] == "Yahoo daily (not Robinhood)"
+
+
+def test_last_uses_official_close_once_posted(monkeypatch):
+    monkeypatch.setattr(E, "_after_close", lambda now=None: True)
+    monkeypatch.setattr(E, "_official_close", lambda s, d: 354.0)
+    E.PX_SRC.clear()
+    assert E._last("AAPL") == 354.0 and E.PX_SRC["AAPL"] == "Robinhood official close"
+
+
+def test_official_close_requires_matching_date_and_raw_field(monkeypatch):
+    import io, urllib.request
+    from datetime import date
+    body = lambda d: json.dumps({"results": [{"previous_close": "732.92", "adjusted_previous_close": "700.0", "previous_close_date": d}]}).encode()
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(E, "_RH_TOKEN", Path(__file__))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0: R(body("2026-12-07")))
+    assert E._official_close("SPY", date(2026, 12, 7)) == 732.92              # raw previous_close, not the adjusted one
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0: R(body("2026-12-04")))
+    assert E._official_close("SPY", date(2026, 12, 7)) is None                # that is the prior session

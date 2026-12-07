@@ -33,7 +33,8 @@ def test_swing_rows_carry_source(monkeypatch):
     assert out and out[0]["src"].startswith("Robinhood daily, last bar")
 
 
-def test_partial_today_bar_only_in_session_and_trading_day():
+def test_partial_today_bar_only_in_session_and_trading_day(monkeypatch):
+    monkeypatch.setattr(m, "_fundamentals", lambda t: None)   # rule 22: no Robinhood GET in tests
     from datetime import datetime
     from zoneinfo import ZoneInfo
     et = ZoneInfo("America/New_York")
@@ -73,3 +74,11 @@ def test_post_close_run_uses_yahoo_when_robinhood_lacks_the_session(monkeypatch)
     assert m._expected_session(datetime(2026, 12, 7, 16, 5, tzinfo=et)).isoformat() == "2026-12-07"
     assert m._expected_session(datetime(2026, 12, 7, 15, 0, tzinfo=et)).isoformat() == "2026-12-04"
     assert m._expected_session(datetime(2026, 12, 5, 16, 5, tzinfo=et)).isoformat() == "2026-12-04"   # Saturday
+
+
+def test_expected_session_uses_calendar_close_on_early_close_day():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    assert m._expected_session(datetime(2026, 12, 24, 13, 5, tzinfo=et)).isoformat() == "2026-12-24"   # closed at 13:00
+    assert m._expected_session(datetime(2026, 12, 24, 12, 0, tzinfo=et)).isoformat() == "2026-12-23"

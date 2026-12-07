@@ -103,25 +103,44 @@ def _quote_v1(ticker: str, now: datetime | None = None):
         return None, None
 
 
-def _after_close_before_official(now: datetime | None = None) -> bool:
-    """True on a trading day from the session close until 20:00 ET. In that window Robinhood's last trade is the 15:59:59
-    pre-auction print, NOT the official close (DATA_SOURCES.md), so a close must not come from quote.v1 (Rule 16): it comes from
-    Yahoo's daily close, labelled "not Robinhood". Calendar-aware (early closes, holidays)."""
+def _after_close(now: datetime | None = None) -> bool:
+    """True on a trading day from the session close on. Robinhood's last trade is then the 15:59:59 pre-auction print, NOT the
+    official close (DATA_SOURCES.md, Rule 16); the window ends per symbol when `_official_close` finds the raw previous_close
+    dated this session (about 20:00 ET), not by a clock time. Calendar-aware (early closes, holidays)."""
     now = (now or datetime.now(ET)).astimezone(ET)
     try:
         sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
         from pipeline.market_clock import clock as mc
-        if not mc.is_trading_day(now.date()):
-            return False
-        return mc.session_close(now.date()) <= now < now.replace(hour=20, minute=0, second=0, microsecond=0)
+        return mc.is_trading_day(now.date()) and now >= mc.session_close(now.date())
     except Exception:
         return False
+
+
+def _official_close(symbol: str, session) -> float | None:
+    """Robinhood's OFFICIAL close of `session` (a date): the raw `previous_close` of marketdata/quotes (bounds=24_5), only when
+    its `previous_close_date` == that session (never the dividend-adjusted field). None otherwise (read-only keeper token)."""
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"https://api.robinhood.com/marketdata/quotes/?symbols={symbol.upper()}&bounds=24_5",
+                                     headers={"Authorization": "Bearer " + _RH_TOKEN.read_text().strip(), "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            q = (json.load(r).get("results") or [None])[0] or {}
+        if q.get("previous_close") and str(q.get("previous_close_date")) == session.isoformat():
+            return float(q["previous_close"])
+    except Exception:
+        pass
+    return None
 
 
 def _last(ticker: str):
     """Today's price for grading. Chain (market-data §1/§3, sweep 2026-10-23 — Yahoo-only missed 33 rows in a week):
     quote.v1 (Robinhood → Yahoo) → yfinance 5m → yfinance 1d. The answering source lands in PX_SRC."""
-    after_close = _after_close_before_official()
+    after_close = _after_close()
+    if after_close:   # official close once Robinhood posts it for TODAY's session; until then Yahoo's daily close, labelled
+        oc = _official_close(ticker, datetime.now(ET).date())
+        if oc is not None:
+            PX_SRC[ticker] = "Robinhood official close"
+            return oc
     px, src = (None, None) if after_close else _quote_v1(ticker)
     if px is not None:
         PX_SRC[ticker] = src

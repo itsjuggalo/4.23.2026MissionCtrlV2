@@ -561,31 +561,58 @@ def greeks():
     return join(*lines)
 
 
-def _rh_close(sym, _now=None):
-    """(price, day %, as_of ISO) for today's regular-session close of a stock/ETF from quote.v1 (Robinhood; change vs the
-    prior regular close), or None when Robinhood did not answer / the print is not from today (RH switch 2026-12-07)."""
+def _rh_official_close(sym, session):
+    """Raw `previous_close` of Robinhood's marketdata/quotes (bounds=24_5) when `previous_close_date` == `session` (a date), else
+    None. Never the dividend-adjusted field. Read-only keeper token (never printed)."""
+    import json as _json
+    import urllib.request
+    from pathlib import Path as _P
+    try:
+        tok = (_P.home() / ".openclaw/secrets/robinhood-brokerage-token.txt").read_text().strip()
+        req = urllib.request.Request(f"https://api.robinhood.com/marketdata/quotes/?symbols={sym.upper()}&bounds=24_5",
+                                     headers={"Authorization": "Bearer " + tok, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            q = (_json.load(r).get("results") or [None])[0] or {}
+        if q.get("previous_close") and str(q.get("previous_close_date")) == session.isoformat():
+            return float(q["previous_close"])
+    except Exception:
+        pass
+    return None
+
+
+def _rh_close(sym, _now=None, _official=None):
+    """(price, day %, as_of ISO) for today's regular-session close of a stock/ETF, or None (-> labelled Yahoo daily close).
+    During the session: quote.v1 price, change vs the prior regular close. From the session close until Robinhood posts the
+    OFFICIAL close (its raw previous_close dated this session, ~20:00 ET: decided by that date, not a clock) the last trade is
+    the pre-auction print, not the close (Rule 16), so None; once posted, price = that official close and the % is against
+    quote.v1's prior-session basis (None when that basis is not an earlier session)."""
     try:
         import price_guard
         from datetime import datetime
         from zoneinfo import ZoneInfo
         et = ZoneInfo("America/New_York")
-        # Rule 16: from the session close until 20:00 ET Robinhood's last trade is the pre-auction print, not the official
-        # close, so the close tape comes from Yahoo's daily close (labelled "not Robinhood") in that window (quantum_eod runs 16:08).
+        _n = _now or datetime.now(et)
+        after = False
         try:
             import sys as _sys
             _sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
             from pipeline.market_clock import clock as _mc
-            _n = _now or datetime.now(et)
-            if _mc.is_trading_day(_n.date()) and _mc.session_close(_n.date()) <= _n < _n.replace(hour=20, minute=0, second=0, microsecond=0):
-                return None
+            after = _mc.is_trading_day(_n.date()) and _n >= _mc.session_close(_n.date())
         except Exception:
             pass
         q = (price_guard.QC.get_canonical_quotes([sym]) or [None])[0] or {}
         if q.get("price") is None or (q.get("source") or {}).get("provider") != "robinhood" or not q.get("as_of"):
             return None
-        if datetime.fromisoformat(str(q["as_of"])).astimezone(et).date() != datetime.now(et).date():
+        if datetime.fromisoformat(str(q["as_of"])).astimezone(et).date() != _n.astimezone(et).date():
             return None
-        pct = (q.get("change") or {}).get("pct")
+        ch = q.get("change") or {}
+        if after:
+            oc = (_official or _rh_official_close)(sym, _n.date())
+            bv, bd = ch.get("basis_value"), str(ch.get("basis_date") or "")
+            if oc is None or not bv or not bd or bd >= _n.date().isoformat():
+                return None
+            return (oc, (oc / float(bv) - 1) * 100, str(q["as_of"]))
+        pct = ch.get("pct")
         return (float(q["price"]), float(pct), str(q["as_of"])) if isinstance(pct, (int, float)) else None
     except Exception:
         return None
