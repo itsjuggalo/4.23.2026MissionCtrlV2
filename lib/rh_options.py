@@ -26,6 +26,8 @@ from types import SimpleNamespace
 
 import pandas as pd
 
+from lib.rh_daily import rh_sym
+
 MC = "/AIWorkWSL/web/missionctrl"
 SOURCE = "Robinhood option chain"
 COLS = ["contractSymbol", "lastTradeDate", "strike", "lastPrice", "bid", "ask", "volume", "openInterest",
@@ -60,7 +62,7 @@ def _ts(s):
 
 class Ticker:
     def __init__(self, sym: str, client=None, today: date | None = None):
-        self.symbol = sym.upper().lstrip("^_")
+        self.symbol = rh_sym(sym.upper().lstrip("^_"))   # Yahoo BRK-B -> Robinhood BRK.B (the chain itself is filed as BRKB)
         self.source = SOURCE
         self._eod = _eod()
         try:
@@ -208,6 +210,19 @@ def next_earnings(sym: str, today: date | None = None, _get=None):
     get = _get or rh_daily._get_json
     today = today or datetime.now(timezone.utc).astimezone(__import__("zoneinfo").ZoneInfo("America/New_York")).date()
     res = (get(f"marketdata/earnings/?symbol={sym.upper().replace('-', '.')}") or {}).get("results") or []
-    ds = sorted(date.fromisoformat((r.get("report") or {}).get("date")) for r in res if (r.get("report") or {}).get("date"))
-    nxt = [d for d in ds if d >= today]
+    now = datetime.now(timezone.utc)
+    ds = []
+    for r in res:
+        rep = r.get("report") or {}
+        if not rep.get("date"):
+            continue
+        if (r.get("eps") or {}).get("actual") is not None:
+            continue   # rule 18: already reported (an AM report printed today)
+        try:
+            if rep.get("time") and datetime.fromisoformat(rep["time"].replace("Z", "+00:00")) < now:
+                continue   # its report time has passed
+        except ValueError:
+            pass
+        ds.append(date.fromisoformat(rep["date"]))
+    nxt = [d for d in sorted(ds) if d >= today]
     return nxt[0] if nxt else None

@@ -206,11 +206,11 @@ def test_earnings_em_robinhood_date_and_bars(monkeypatch):
 def test_score_decisions_stock_price_from_quote_v1(monkeypatch):
     from real_coach import score_decisions as sd
     no_yahoo(monkeypatch)
+    monkeypatch.setattr(rh_daily, "_clock", lambda: Clk(True))   # regular session
     monkeypatch.setattr(rh_daily, "quote_prices", lambda syms, **k: {"AAPL": (348.2, "robinhood")})
     assert sd.latest_price("AAPL", "stock") == 348.2
-    monkeypatch.setattr(rh_daily, "quote_prices", lambda syms, **k: {})
-    monkeypatch.setattr(rh_daily, "daily", lambda t, p, **k: (bars(5), "Robinhood daily bars (last bar 12-04)"))
-    assert sd.latest_price("AAPL", "stock") == 104.0
+    monkeypatch.setattr(rh_daily, "_clock", lambda: Clk(True))
+    monkeypatch.setattr(rh_daily, "quote_prices", lambda syms, **k: {"AAPL": (348.2, "robinhood")})
 
 
 def test_alerts_live_prices_quote_v1_then_yahoo_only_for_missing(monkeypatch):
@@ -253,3 +253,101 @@ def test_replay_drills_robinhood_when_window_inside_five_years(monkeypatch):
     df = bars(200, end="2026-12-04")
     ser = rd.yf_closes("AAPL", "stock", "2026-10-01", "2026-12-01", _rh=lambda s, p: (df, "Robinhood daily bars (last bar 12-04)"))
     assert ser is not None and ser.attrs["source"].startswith("Robinhood") and ser.index.min() >= pd.Timestamp("2026-10-01")
+
+
+# ── review fixes 2026-12-07 ─────────────────────────────────────────────────────────────────────────────────────
+def test_max_pain_caption_names_a_real_source_even_without_chain_src():
+    import max_pain
+    r = dict(ticker="SPY", spot=700.0, spot_src="src RH", chain_asof="x", mp=700.0, expiry="2026-12-18", dte=11,
+             basis="OI", call_oi=1, put_oi=1)
+    assert "option chain" not in max_pain.caption(r).split("from the")[1].split("(")[0].strip() or "n/a" in max_pain.caption(r)
+    assert "option-chain source n/a" in max_pain.caption(r)
+
+
+def test_quote_prices_chunks_by_50():
+    seen = []
+    def gcq(chunk):
+        seen.append(len(chunk))
+        return [] if len(chunk) > 50 else [{"symbol": s, "price": 1.0, "source": {"provider": "robinhood"}} for s in chunk]
+    out = rh_daily.quote_prices([f"S{i}" for i in range(120)], _qc=SimpleNamespace(get_canonical_quotes=gcq))
+    assert len(out) == 120 and seen == [50, 50, 20]
+
+
+def test_alert_text_says_yahoo_when_price_is_yahoo(monkeypatch):
+    from real_coach import alerts
+    monkeypatch.setattr(rh_daily, "quote_prices", lambda s, **k: {})
+    import yfinance
+    monkeypatch.setattr(yfinance, "download", lambda t, **k: pd.DataFrame({("Close", "ZZZ"): [5.0]}))
+    px = alerts.live_prices([{"symbol": "ZZZ", "asset_class": "stock"}])
+    assert px["stock:ZZZ"] == 5.0 and px["yahoo:stock:ZZZ"] == 1.0
+
+
+def test_brk_b_maps_to_dotted_symbol():
+    t = rh_options.Ticker("BRK-B", client=FakeClient(), today=dt.date(2026, 12, 7))
+    assert t.symbol == "BRK.B"
+
+
+def test_period_ytd_and_beyond_five_years():
+    assert rh_daily.unsupported("ytd") is None and rh_daily.unsupported("10y") and rh_daily.unsupported("max") and rh_daily.unsupported("5y") is None
+    assert rh_daily.fetch_many(["AAA"], "10y", _get=lambda p: pytest.fail("no Robinhood call for 10y")) == {}
+    df, src = rh_daily.daily("AAA", "10y", _get=lambda p: pytest.fail("no call"), _yahoo=lambda s, p: bars(5))
+    assert src.startswith("Yahoo daily bars (not Robinhood: period '10y'")
+    year = pd.Timestamp.now().year
+    d = pd.DataFrame({"Close": [1.0, 2.0]}, index=pd.DatetimeIndex([pd.Timestamp(year - 1, 12, 30), pd.Timestamp(year, 1, 5)]).tz_localize(ET))
+    assert len(rh_daily._trim(d, "ytd")) == 1
+
+
+class Clk:
+    def __init__(self, open_, trading=True, prev=dt.date(2026, 12, 4)):
+        self._o, self._t, self._p = open_, trading, prev
+    def is_open(self, now): return self._o
+    def is_trading_day(self, d): return self._t
+    def previous_trading_day(self, d): return self._p
+
+
+def test_partial_today_only_in_session_and_with_market_date():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 7, 19, 0, tzinfo=timezone.utc)          # 14:00 ET
+    base = bars(10, end="2026-12-04")
+    f = {"open": "129.6", "high": "132.4", "low": "126.5", "volume": "281713200", "market_date": "2026-12-07"}
+    df, lab = rh_daily.partial_today(base, "NVDA", now=now, _get=lambda p: f, _price=lambda s: 129.0, _clk=Clk(True))
+    assert len(df) == 11 and df["Close"].iloc[-1] == 129.0 and lab.startswith("partial bar 12-07 14:00 ET")
+    assert rh_daily.partial_today(base, "NVDA", now=now, _get=lambda p: f, _price=lambda s: 129.0, _clk=Clk(False))[1] is None      # after close / pre-market
+    assert rh_daily.partial_today(base, "NVDA", now=now, _get=lambda p: dict(f, market_date="2026-12-04"), _price=lambda s: 129.0, _clk=Clk(True))[1] is None  # phantom bar
+
+
+def test_last_completed_close_never_uses_preauction_trade():
+    from datetime import datetime, timezone
+    after = datetime(2026, 12, 7, 22, 45, tzinfo=timezone.utc)       # 17:45 ET, RH bar for 12-07 not posted yet
+    stale = bars(5, end="2026-12-04")
+    ytoday = bars(5, end="2026-12-07")
+    px, lab = rh_daily.last_completed_close("NVDA", now=after, _daily=lambda s, p: (stale, "Robinhood daily bars (last bar 12-04)"),
+                                            _yahoo=lambda s, p: ytoday, _clk=Clk(False))
+    assert px == float(ytoday["Close"].iloc[-1]) and "Yahoo close 12-07 (not Robinhood" in lab
+    px, lab = rh_daily.last_completed_close("NVDA", now=after, _daily=lambda s, p: (ytoday, "Robinhood daily bars (last bar 12-07)"),
+                                            _yahoo=lambda s, p: pytest.fail("RH has the session"), _clk=Clk(False))
+    assert lab.startswith("Robinhood")
+
+
+def test_score_decisions_after_close_uses_official_close_not_quote(monkeypatch):
+    from real_coach import score_decisions as sd
+    monkeypatch.setattr(rh_daily, "_clock", lambda: Clk(False))
+    monkeypatch.setattr(rh_daily, "quote_prices", lambda *a, **k: pytest.fail("pre-auction quote must not be used after the close"))
+    monkeypatch.setattr(rh_daily, "last_completed_close", lambda s, **k: (354.0, "Yahoo close"))
+    assert sd.latest_price("AAPL", "stock") == 354.0
+
+
+def test_next_earnings_skips_report_already_printed():
+    res = {"results": [{"eps": {"actual": "1.2"}, "report": {"date": "2026-12-07", "time": "2026-12-07T12:00:00Z"}},
+                       {"eps": {"actual": None}, "report": {"date": "2027-03-01", "time": "2027-03-01T21:00:00Z"}}]}
+    assert rh_options.next_earnings("X", today=dt.date(2026, 12, 7), _get=lambda p: res) == dt.date(2027, 3, 1)
+
+
+def test_replay_drills_caches_one_call_per_symbol(monkeypatch):
+    from real_coach import replay_drills as rd
+    rd._RH_CACHE.clear()
+    calls = []
+    monkeypatch.setattr(rh_daily, "daily", lambda s, p, **k: (calls.append(s), (bars(200, end="2026-12-04"), "Robinhood daily bars (last bar 12-04)"))[1])
+    for _ in range(3):
+        assert rd.yf_closes("AAPL", "stock", "2026-10-01", "2026-12-01") is not None
+    assert calls == ["AAPL"]

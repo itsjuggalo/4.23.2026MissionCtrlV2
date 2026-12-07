@@ -73,6 +73,10 @@ def ohlc(symbol: str, days: int = 45, interval: str = "1d"):
         if interval == "1d":
             from lib import rh_daily
             df, src = rh_daily.daily(symbol, f"{max(days, 5) + 10}d")
+            if src.startswith("Robinhood"):   # during the regular session add today's PARTIAL bar (labelled); never after the close
+                df, part = rh_daily.partial_today(df, symbol)
+                if part:
+                    src += f" + {part}"
         else:
             import yfinance as yf
             df = yf.Ticker(symbol).history(period=f"{max(days, 5)}d", interval=interval)

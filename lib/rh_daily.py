@@ -22,6 +22,7 @@ import json
 import re
 import sys
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -29,6 +30,7 @@ import pandas as pd
 TOKEN = Path.home() / ".openclaw/secrets/robinhood-brokerage-token.txt"
 BASE = "https://api.robinhood.com/"
 BATCH = 75
+QUOTE_CHUNK = 50
 _SYM = re.compile(r"^[A-Z][A-Z0-9.]{0,9}$")
 MC = "/AIWorkWSL/web/missionctrl"
 ET = "America/New_York"
@@ -65,10 +67,24 @@ def parse(rows: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(out).set_index("t").sort_index()[COLS]
 
 
+def unsupported(period: str) -> str | None:
+    """Reason Robinhood cannot serve `period` (daily bars reach back 5 years), or None. "ytd" is served."""
+    p = (period or "1y").strip().lower()
+    if p == "ytd":
+        return None
+    m = re.fullmatch(r"(\d+)(d|wk|mo|y)", p)
+    if not m or _rows_for(p) > 1300:
+        return f"period {period!r} is beyond Robinhood's 5-year daily history"
+    return None
+
+
 def _rows_for(period: str) -> int:
-    m = re.fullmatch(r"(\d+)(d|wk|mo|y)", (period or "1y").strip().lower())
-    if period == "max" or not m:
-        return 1300
+    p = (period or "1y").strip().lower()
+    if p == "ytd":
+        return 300   # span only; _trim cuts at Jan 1
+    m = re.fullmatch(r"(\d+)(d|wk|mo|y)", p)
+    if not m:
+        return 10**6
     n, u = int(m.group(1)), m.group(2)
     return n * {"d": 1, "wk": 5, "mo": 21, "y": 252}[u]
 
@@ -78,6 +94,9 @@ def _span(period: str) -> str:
 
 
 def _trim(df: pd.DataFrame, period: str) -> pd.DataFrame:
+    if (period or "").strip().lower() == "ytd":
+        jan1 = pd.Timestamp(datetime.now(timezone.utc).year, 1, 1)
+        return df[df.index.tz_localize(None) >= jan1]
     return df.tail(_rows_for(period))
 
 
@@ -89,6 +108,8 @@ def fetch_many(symbols, period: str = "1y", _get=None) -> dict[str, pd.DataFrame
     """Robinhood daily bars for many symbols via the batch endpoint, sequential <= 75 per call. Only symbols
     Robinhood answered with >= 1 real bar are returned. Never raises: a failed batch just leaves its symbols out."""
     get = _get or _get_json
+    if unsupported(period):
+        return {}
     syms = sorted({rh_sym(s) for s in symbols if _SYM.match(rh_sym(s))})
     out: dict[str, pd.DataFrame] = {}
     span = _span(period)
@@ -134,9 +155,11 @@ def _yahoo_daily(symbol: str, period: str) -> pd.DataFrame:
 def daily(symbol: str, period: str = "1y", _get=None, _yahoo=None) -> tuple[pd.DataFrame, str]:
     """(frame, source label). Robinhood first; on any Robinhood failure the labelled Yahoo daily series.
     Raises ValueError only when BOTH fail (message names both)."""
-    why = ""
+    why = unsupported(period) or ""
     try:
-        if symbol.upper().lstrip("^") in ("VIX", "SPX", "NDX", "XSP", "DJX") or symbol.startswith("^"):
+        if why:
+            pass
+        elif symbol.upper().lstrip("^") in ("VIX", "SPX", "NDX", "XSP", "DJX") or symbol.startswith("^"):
             df = index_daily(symbol.lstrip("^"), period)
             if df is not None and len(df):
                 return df, "Robinhood index daily bars (cross-checked), last bar " + f"{df.index[-1]:%m-%d}"
@@ -176,7 +199,7 @@ def daily_many(symbols, period: str = "1y", _get=None, _yahoo_many=None) -> tupl
             ydf = {}
         for s, df in ydf.items():
             if df is not None and len(df):
-                frames[s], srcs[s] = df, "Yahoo daily bars (not Robinhood: Robinhood returned no daily bars)"
+                frames[s], srcs[s] = df, f"Yahoo daily bars (not Robinhood: {unsupported(period) or 'Robinhood returned no daily bars'})"
     return frames, srcs
 
 
@@ -211,9 +234,69 @@ def quote_prices(symbols, _qc=None) -> dict[str, tuple[float, str]]:
             import price_guard
             qc = price_guard.QC
         out = {}
-        for q in qc.get_canonical_quotes(syms) or []:
-            if q and q.get("price") is not None and q.get("symbol"):
-                out[q["symbol"].upper()] = (float(q["price"]), str((q.get("source") or {}).get("provider") or "unknown"))
+        for i in range(0, len(syms), QUOTE_CHUNK):   # quote_client returns [] above 50 symbols
+            for q in qc.get_canonical_quotes(syms[i:i + QUOTE_CHUNK]) or []:
+                if q and q.get("price") is not None and q.get("symbol"):
+                    out[q["symbol"].upper()] = (float(q["price"]), str((q.get("source") or {}).get("provider") or "unknown"))
         return out
     except Exception:  # noqa: BLE001
         return {}
+
+
+# ── today's bar / last completed close (review rules 16-17, 2026-12-07) ────────────────────────────────────────────
+def _clock():
+    if MC not in sys.path:
+        sys.path.append(MC)
+    from pipeline.market_clock import clock
+    return clock
+
+
+def partial_today(df: pd.DataFrame, symbol: str, now=None, _get=None, _price=None, _clk=None) -> tuple[pd.DataFrame, str | None]:
+    """Append TODAY's partial bar to a Robinhood daily frame, ONLY during the regular session (market calendar says open),
+    when fundamentals `market_date` is today and the series does not already hold today. Open/high/low/volume from
+    fundamentals/<SYM>/, close = live quote.v1 price. Returns (frame, "partial bar MM-DD HH:MM ET" or None).
+    After 16:00 nothing is appended: Robinhood's last trade is the pre-auction print, not the close (rule 16), so the
+    series ends at the prior session until its official bar posts."""
+    from zoneinfo import ZoneInfo
+    now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(ET))
+    try:
+        clk = _clk or _clock()
+        if not clk.is_open(now) or (len(df) and df.index[-1].date() >= now.date()):
+            return df, None
+        f = (_get or _get_json)(f"fundamentals/{rh_sym(symbol)}/") or {}
+        if f.get("market_date") != now.date().isoformat():
+            return df, None
+        px = (_price or (lambda s: (quote_prices([s]).get(s.upper()) or (None,))[0]))(symbol)
+        o, h, l, v = (float(f[k]) for k in ("open", "high", "low", "volume"))
+        if not px:
+            return df, None
+        row = pd.DataFrame({"Open": [o], "High": [max(h, px)], "Low": [min(l, px)], "Close": [float(px)], "Volume": [v]},
+                           index=pd.DatetimeIndex([pd.Timestamp(now.date()).tz_localize(ET)]))
+        return pd.concat([df, row]), f"partial bar {now:%m-%d %H:%M} ET"
+    except Exception:  # noqa: BLE001
+        return df, None
+
+
+def last_completed_close(symbol: str, now=None, _daily=None, _yahoo=None, _clk=None) -> tuple[float, str]:
+    """(price, label) of the last COMPLETED session's official close. Robinhood daily series first; if it has not posted
+    that session yet (it lags hours after 16:00), that session's Yahoo close, labelled "(not Robinhood)". Never a
+    pre-auction last trade. Raises ValueError when nothing answers."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(ET))
+    clk = _clk or _clock()
+    d = now.date()
+    want = d if (clk.is_trading_day(d) and now.time() >= datetime(2000, 1, 1, 16, 0).time()) else clk.previous_trading_day(d)
+    df, src = (_daily or daily)(symbol, "5d")
+    if src.startswith("Robinhood") and len(df) and df.index[-1].date() >= want:
+        return float(df["Close"].iloc[-1]), src
+    try:
+        y = (_yahoo or _yahoo_daily)(symbol, "5d")
+        y = y[[x.date() <= want for x in y.index]]
+        if len(y) and y.index[-1].date() == want:
+            return float(y["Close"].iloc[-1]), f"Yahoo close {want:%m-%d} (not Robinhood: its bar for that session has not posted)"
+    except Exception:  # noqa: BLE001
+        pass
+    if len(df):
+        return float(df["Close"].iloc[-1]), f"{src}; series ends {df.index[-1]:%m-%d}, before the {want:%m-%d} session"
+    raise ValueError(f"no close for {symbol}")

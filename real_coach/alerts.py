@@ -58,10 +58,12 @@ def live_prices(results: list[dict]) -> dict[str, float]:
                             v = df[s].dropna()
                             if len(v):
                                 px[f"stock:{s}"] = float(v.iloc[-1])
+                                px[f"yahoo:stock:{s}"] = 1.0   # marks a Yahoo price: the alert text says so
                         except Exception:
                             pass
                 elif len(df.dropna()):
                     px[f"stock:{missing[0]}"] = float(df.dropna().iloc[-1])
+                    px[f"yahoo:stock:{missing[0]}"] = 1.0
             except Exception:
                 pass
     if cryptos:
@@ -102,6 +104,8 @@ def main() -> int:
                 if alerted.get(k):
                     return
                 alerted[k] = bookmod.now_et()
+                if px.get(f"yahoo:{ac}:{sym}"):
+                    msg += "\n(price source: Yahoo, not Robinhood: quote.v1 had no price)"
                 tg(msg)
                 print(f"ALERT {k}: {msg.splitlines()[0]}")
                 fired += 1

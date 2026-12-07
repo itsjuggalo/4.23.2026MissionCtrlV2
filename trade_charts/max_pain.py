@@ -193,7 +193,7 @@ def caption(r) -> str:
             + ("Price magnet into OpEx: dealers pin toward where the fewest options pay out. " if _near(r)
                else "More than 1% from spot — too far to treat as a magnet. ")
             + f"basis {basis} · call {r['call_oi']:,} / put {r['put_oi']:,}\n"
-            + f"spot {r['spot_src']} · {basis} from the {r.get('chain_src', 'option chain')} (OI = prior-day count), "
+            + f"spot {r['spot_src']} · {basis} from the {r.get('chain_src') or 'option-chain source n/a'} (OI = prior-day count), "
               f"last chain quote {r['chain_asof']}")
 
 

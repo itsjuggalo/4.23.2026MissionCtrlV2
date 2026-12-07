@@ -62,6 +62,9 @@ CORRECT = {"hard_stop": "exit", "dead_bag": "strength",
            "early_exit": "trail", "oversize": "cut"}
 
 
+_RH_CACHE: dict = {}
+
+
 def yf_closes(sym: str, ac: str, start: str, end: str, _rh=None):
     """daily Close series or None; `.attrs["source"]` names the feed. Stocks/ETFs: Robinhood daily bars (lib/rh_daily; raw
     closes, split-adjusted, NOT dividend-adjusted, which is what Mike saw on screen) when the window lies inside
@@ -74,7 +77,12 @@ def yf_closes(sym: str, ac: str, start: str, end: str, _rh=None):
             if str(Path(__file__).resolve().parent.parent) not in sys.path:
                 sys.path.append(str(Path(__file__).resolve().parent.parent))
             from lib import rh_daily
-            df, src = (_rh or rh_daily.daily)(sym, "5y")
+            if _rh is None and sym in _RH_CACHE:      # one Robinhood 5-year call per symbol per run
+                df, src = _RH_CACHE[sym]
+            else:
+                df, src = (_rh or rh_daily.daily)(sym, "5y")
+                if _rh is None:
+                    _RH_CACHE[sym] = (df, src)
             idx = df.index.tz_localize(None) if df.index.tz is not None else df.index
             if src.startswith("Robinhood") and len(df) and idx[0] <= pd.Timestamp(start) + pd.Timedelta(days=5):
                 ser = df["Close"].copy()
