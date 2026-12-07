@@ -1,15 +1,15 @@
 {
  "meta": {
   "schema_version": 2,
-  "generated_at": "2026-11-30T08:30:06-05:00",
+  "generated_at": "2026-12-07T08:30:07-05:00",
   "source": "astro_sky._build_cache (Swiss Ephemeris)",
   "timezone": "America/New_York",
   "code_hash": "fc8f83d18ad4",
-  "valid_until": "2026-12-07T08:30:06-05:00"
+  "valid_until": "2026-12-14T08:30:07-05:00"
  },
- "generated": "2026-11-30",
- "range_start": "2026-11-29",
- "range_end": "2028-01-03",
+ "generated": "2026-12-07",
+ "range_start": "2026-12-06",
+ "range_end": "2028-01-10",
  "lunations": [
   {
    "date_et": "2026-12-08T19:52-05:00",
@@ -638,27 +638,18 @@
    "sign": "Aries",
    "deg": 21,
    "house": 10
+  },
+  {
+   "date_et": "2028-01-10T01:41-05:00",
+   "body": "Chiron",
+   "kind": "direct",
+   "lon": 30.0189,
+   "sign": "Taurus",
+   "deg": 0,
+   "house": 10
   }
  ],
  "ingresses": [
-  {
-   "date_et": "2026-12-04T03:13-05:00",
-   "body": "Venus",
-   "retro": false,
-   "lon": 210,
-   "sign": "Scorpio",
-   "deg": 0,
-   "house": 4
-  },
-  {
-   "date_et": "2026-12-06T03:33-05:00",
-   "body": "Mercury",
-   "retro": false,
-   "lon": 240,
-   "sign": "Sagittarius",
-   "deg": 0,
-   "house": 5
-  },
   {
    "date_et": "2026-12-21T15:50-05:00",
    "body": "Sun",
@@ -1162,6 +1153,15 @@
    "sign": "Aquarius",
    "deg": 0,
    "house": 7
+  },
+  {
+   "date_et": "2028-01-06T00:58-05:00",
+   "body": "Mercury",
+   "retro": false,
+   "lon": 300,
+   "sign": "Aquarius",
+   "deg": 0,
+   "house": 7
   }
  ],
  "mercury_rx": [
@@ -1205,6 +1205,20 @@
    "to_sign": "Libra",
    "houses": [
     4
+   ]
+  },
+  {
+   "body": "Mercury",
+   "pre_shadow": "2028-01-08T14:23-05:00",
+   "rx_start": "2028-01-24T06:02-05:00",
+   "rx_end": "2028-02-14T07:38-05:00",
+   "post_shadow": "2028-03-05T11:43-05:00",
+   "from_deg": 19,
+   "from_sign": "Aquarius",
+   "to_deg": 3,
+   "to_sign": "Aquarius",
+   "houses": [
+    7
    ]
   }
  ],
