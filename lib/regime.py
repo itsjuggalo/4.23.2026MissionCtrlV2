@@ -39,17 +39,13 @@ def _rh_quote(sym: str):
 
 
 def _spy_slope(price):
-    """% move across the last 10 daily closes. Robinhood daily bars end at the last COMPLETED session until hours after
-    the close, so today's quote is appended as the newest point when the series stops before today (the old Yahoo
-    series carried today's partial bar)."""
-    import datetime as _dt
-    from zoneinfo import ZoneInfo
+    """% move across the last 10 daily closes. Robinhood daily bars end at the last COMPLETED session; today's point is
+    added only by rh_daily.partial_today: during the regular session on a trading day (market calendar), never pre-open,
+    after 16:00 (pre-auction price) or on a weekend/holiday."""
     from lib import rh_daily
     df, _src = rh_daily.daily("SPY", "1mo")
-    closes = [float(x) for x in df["Close"].tolist()]
-    if price is not None and df.index[-1].date() < _dt.datetime.now(ZoneInfo("America/New_York")).date():
-        closes.append(float(price))
-    closes = closes[-10:]
+    df, _part = rh_daily.partial_today(df, "SPY", _price=lambda s: price)
+    closes = [float(x) for x in df["Close"].tolist()][-10:]
     return (closes[-1] - closes[0]) / closes[0] * 100 if len(closes) >= 2 and closes[0] else 0.0
 
 

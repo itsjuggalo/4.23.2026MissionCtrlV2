@@ -48,6 +48,7 @@ def test_chart_renderer_daily_robinhood_and_last_price_quote_v1(monkeypatch):
     from lib import chart_renderer as cr
     no_yahoo(monkeypatch)
     cr._OHLC_CACHE.clear()
+    monkeypatch.setattr(rh_daily, "partial_today", lambda df, sym, **k: (df, None))   # rule 22: no Robinhood call
     monkeypatch.setattr(rh_daily, "daily", lambda t, p, **k: (bars(), "Robinhood daily bars (last bar 12-04)"))
     df = cr.ohlc("NVDA", days=45)
     assert df is not None and df.attrs["source"].startswith("Robinhood")
@@ -63,6 +64,14 @@ def test_regime_spy_from_quote_and_robinhood_bars(monkeypatch):
     monkeypatch.setattr(price_guard, "QC", SimpleNamespace(get_canonical_quotes=lambda s: [
         {"price": 700.0, "change": {"pct": -1.1}, "source": {"provider": "robinhood"}}]))
     monkeypatch.setattr(rh_daily, "daily", lambda t, p, **k: (bars(12, end="2026-12-04", start_px=690.0), "RH"))
+    seen = {}
+    def fake_partial(df, sym, **k):   # rule 22: no Robinhood call; in-session case appends the quote as today's bar
+        px = k["_price"](sym)
+        seen["px"] = px
+        row = pd.DataFrame({"Open": [px], "High": [px], "Low": [px], "Close": [px], "Volume": [1.0]},
+                           index=pd.DatetimeIndex([pd.Timestamp("2026-12-07").tz_localize(ET)]))
+        return pd.concat([df, row]), "partial bar"
+    monkeypatch.setattr(rh_daily, "partial_today", fake_partial)
     assert regime._rh_quote("SPY") == (700.0, -1.1, "robinhood")
     slope = regime._spy_slope(700.0)       # newest 9 closes + today's quote = the last 10 points
     assert slope == pytest.approx((700.0 - 693.0) / 693.0 * 100)
@@ -298,10 +307,16 @@ def test_period_ytd_and_beyond_five_years():
 
 
 class Clk:
+    close = dt.time(16, 0)
+
     def __init__(self, open_, trading=True, prev=dt.date(2026, 12, 4)):
         self._o, self._t, self._p = open_, trading, prev
     def is_open(self, now): return self._o
     def is_trading_day(self, d): return self._t
+    def session_close(self, d):
+        from datetime import datetime, time
+        from zoneinfo import ZoneInfo
+        return datetime.combine(d, self.close, tzinfo=ZoneInfo(ET))
     def previous_trading_day(self, d): return self._p
 
 
@@ -351,3 +366,29 @@ def test_replay_drills_caches_one_call_per_symbol(monkeypatch):
     for _ in range(3):
         assert rd.yf_closes("AAPL", "stock", "2026-10-01", "2026-12-01") is not None
     assert calls == ["AAPL"]
+
+
+def test_spy_slope_adds_no_point_outside_the_session(monkeypatch):
+    from lib import regime
+    monkeypatch.setattr(rh_daily, "daily", lambda t, p, **k: (bars(12, end="2026-12-04", start_px=690.0), "RH"))
+    monkeypatch.setattr(rh_daily, "_get_json", lambda p: pytest.fail("no network"))
+    monkeypatch.setattr(rh_daily, "_clock", lambda: Clk(False))      # pre-open / after 16:00 / weekend / holiday
+    assert regime._spy_slope(700.0) == pytest.approx((701.0 - 692.0) / 692.0 * 100)   # last 10 completed closes only
+
+
+def test_last_completed_close_honours_early_close(monkeypatch):
+    from datetime import datetime, timezone
+    class Early(Clk):
+        close = dt.time(13, 0)
+    now = datetime(2026, 12, 24, 18, 30, tzinfo=timezone.utc)         # 13:30 ET on the 12-24 early-close day
+    ytoday = bars(5, end="2026-12-24")
+    px, lab = rh_daily.last_completed_close("NVDA", now=now, _daily=lambda s, p: (bars(5, end="2026-12-23"), "Robinhood daily bars (last bar 12-23)"),
+                                            _yahoo=lambda s, p: ytoday, _clk=Early(False, prev=dt.date(2026, 12, 23)))
+    assert "Yahoo close 12-24" in lab
+
+
+def test_gex_reads_chosen_expiry_once():
+    c = FakeClient()
+    t = rh_options.Ticker("NVDA", client=c, today=dt.date(2026, 12, 7))
+    t.option_chain("2027-01-08"); n = len(c.calls); t.option_chain("2027-01-08")
+    assert len(c.calls) == n

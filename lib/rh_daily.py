@@ -286,7 +286,8 @@ def last_completed_close(symbol: str, now=None, _daily=None, _yahoo=None, _clk=N
     now = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(ET))
     clk = _clk or _clock()
     d = now.date()
-    want = d if (clk.is_trading_day(d) and now.time() >= datetime(2000, 1, 1, 16, 0).time()) else clk.previous_trading_day(d)
+    # the calendar's own session close (early closes 11-27, 12-24 at 13:00), not a hard-coded 16:00
+    want = d if (clk.is_trading_day(d) and now >= clk.session_close(d)) else clk.previous_trading_day(d)
     df, src = (_daily or daily)(symbol, "5d")
     if src.startswith("Robinhood") and len(df) and df.index[-1].date() >= want:
         return float(df["Close"].iloc[-1]), src
