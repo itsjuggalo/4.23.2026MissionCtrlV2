@@ -120,7 +120,22 @@ def _rh_daily_df(ticker, days=84, _fetch=None):
                         index=pd.DatetimeIndex([pd.Timestamp(b["t"][:10]) for b in bs]))
 
 
-def _with_partial(df, ticker, now=None, _quote=None, _is_open=None):
+def _fundamentals(ticker):
+    """Today's open/high/low/volume + market_date from Robinhood fundamentals/<SYM>/ (read-only keeper token, never printed).
+    None on any failure."""
+    import urllib.request
+    tok = Path.home() / ".openclaw" / "secrets" / "robinhood-brokerage-token.txt"
+    try:
+        req = urllib.request.Request(f"https://api.robinhood.com/fundamentals/{ticker.upper()}/",
+                                     headers={"Authorization": "Bearer " + tok.read_text().strip(), "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            f = json.load(r)
+        return {"market_date": f.get("market_date"), **{k: float(f[k]) for k in ("open", "high", "low", "volume")}}
+    except Exception:
+        return None
+
+
+def _with_partial(df, ticker, now=None, _quote=None, _is_open=None, _fund=None):
     """During the regular session Robinhood's daily series ends at the PRIOR session (today's bar posts hours after 16:00),
     so score/direction/entry would use yesterday's close. Append today's PARTIAL bar from the quote.v1 price - only while the
     market calendar says the regular session is open now (holidays/early closes via pipeline/market_clock; never weekday +
@@ -150,11 +165,27 @@ def _with_partial(df, ticker, now=None, _quote=None, _is_open=None):
         if not got or datetime.fromisoformat(got[1]).astimezone(et).date() != now.date():
             return df, None
         px, as_of = got
-        row = pd.DataFrame({"Open": [px], "High": [px], "Low": [px], "Close": [px], "Volume": [0.0]},
+        f = (_fund or _fundamentals)(ticker)
+        if f and f.get("market_date") == now.date().isoformat():
+            o, hi, lo, v, how = f["open"], max(f["high"], px), min(f["low"], px), f["volume"], "O/H/L/V from fundamentals"
+        else:   # fundamentals failed or are not today's: flat bar (understates ATR/ADX) - said in the label
+            o = hi = lo = px; v = 0.0; how = "FLAT bar (fundamentals unavailable: ATR/ADX understated)"
+        row = pd.DataFrame({"Open": [o], "High": [hi], "Low": [lo], "Close": [px], "Volume": [v]},
                            index=pd.DatetimeIndex([pd.Timestamp(now.date())]))
-        return pd.concat([df, row]), f"partial today bar from quote.v1 {as_of[11:16]} ET"
+        return pd.concat([df, row]), f"partial today bar, close quote.v1 {as_of[11:16]} ET, {how}"
     except Exception:
         return df, None
+
+
+def _expected_session(now=None):
+    """The session whose bar a run NOW should be computed on: today from 16:00 ET on a trading day, else the previous trading day."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+    from pipeline.market_clock import clock as mc
+    now = now or datetime.now(ZoneInfo("America/New_York"))
+    d = now.date()
+    return d if (mc.is_trading_day(d) and now.hour >= 16) else mc.previous_trading_day(d)
 
 
 def swing_signals(tickers):
@@ -163,11 +194,20 @@ def swing_signals(tickers):
     for t in tickers:
         try:
             df, src = _rh_daily_df(t), "Robinhood daily"
+            part = None
             if df is not None:
                 df, part = _with_partial(df, t)
                 src = f"Robinhood daily + {part}" if part else f"Robinhood daily, last bar {df.index[-1].date()}"
+            if df is not None and part is None:
+                try:   # rule 24: a post-close run needs the session that just closed; Robinhood's bar posts ~hours later
+                    if df.index[-1].date() < _expected_session():
+                        df = None
+                        src = "Yahoo daily (not Robinhood: its bar for the just-closed session has not posted)"
+                except Exception:
+                    pass
             if df is None:   # Robinhood did not answer: Yahoo daily, labelled "not Robinhood" on the row
-                df, src = yf.Ticker(t).history(period="120d", interval="1d").dropna(), "Yahoo daily (not Robinhood)"
+                df = yf.Ticker(t).history(period="120d", interval="1d").dropna()
+                src = src if src.startswith("Yahoo") else "Yahoo daily (not Robinhood)"
             if len(df) < 50:
                 continue
             ind = _indicators(df)
