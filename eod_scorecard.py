@@ -129,7 +129,10 @@ def _src_footer() -> str:
     """'Robinhood ×9 · Yahoo 5m (not Robinhood) ×1' over the prices this run used."""
     from collections import Counter
     c = Counter(PX_SRC.values())
-    return " · ".join(f"{k} ×{n}" for k, n in c.most_common()) or "no price fetched"
+    out = " · ".join(f"{k} ×{n}" for k, n in c.most_common()) or "no price fetched"
+    if BAR_SRC:   # alert-time 5m bars (alert price / triggered?) name their own source
+        out += " · alert bars: " + " · ".join(f"{k} ×{n}" for k, n in Counter(BAR_SRC.values()).most_common())
+    return out
 
 
 CRYPTO_SYMS = {"BTC", "ETH", "SOL"}   # setup_scanner/explosion_score's --crypto universe
@@ -185,6 +188,50 @@ def _grade_picks():
     return out
 
 
+BAR_SRC: dict[str, str] = {}   # symbol -> which source answered the 5m price bars (named in the footer)
+_RH_TOKEN = Path.home() / ".openclaw" / "secrets" / "robinhood-brokerage-token.txt"   # keeper's read-only token
+
+
+def _rh_5m_today(symbol: str):
+    """Today's 5-minute bars incl. pre-market from Robinhood (marketdata/historicals, span=day, bounds=extended; read-only):
+    [{t: aware ET datetime, o, h, l, c}], or [] on any failure. PRICE only - Robinhood's intraday volume is lit-only, and
+    nothing here reads volume."""
+    import json as _json
+    import re
+    import urllib.request
+    if not re.match(r"^[A-Z][A-Z0-9.]{0,9}$", symbol.upper()) or not _RH_TOKEN.exists():
+        return []
+    try:
+        req = urllib.request.Request(
+            f"https://api.robinhood.com/marketdata/historicals/{symbol.upper()}/?interval=5minute&span=day&bounds=extended",
+            headers={"Authorization": "Bearer " + _RH_TOKEN.read_text().strip(), "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            rows = _json.load(r).get("historicals") or []
+        return [{"t": datetime.fromisoformat(h["begins_at"].replace("Z", "+00:00")).astimezone(ET),
+                 "o": float(h["open_price"]), "h": float(h["high_price"]), "l": float(h["low_price"]),
+                 "c": float(h["close_price"])} for h in rows if not h.get("interpolated")]
+    except Exception:
+        return []
+
+
+def _bars_5m_today(symbol: str):
+    """Robinhood first; yfinance 5m prepost only as the labelled fallback ("Yahoo 5m (not Robinhood)")."""
+    bars = _rh_5m_today(symbol)
+    if bars:
+        BAR_SRC[symbol.upper()] = "Robinhood 5m"
+        return bars
+    try:
+        import yfinance as yf
+        h = yf.Ticker(symbol).history(period="1d", interval="5m", prepost=True)
+        if not len(h):
+            return []
+        BAR_SRC[symbol.upper()] = "Yahoo 5m (not Robinhood)"
+        return [{"t": ix.to_pydatetime(), "o": float(r["Open"]), "h": float(r["High"]), "l": float(r["Low"]),
+                 "c": float(r["Close"])} for ix, r in h.iterrows()]
+    except Exception:
+        return []
+
+
 def _plan_triggered(symbol: str, direction: str, trigger: float, sent_ts: str, grade: str):
     """Did the underlying trade through the plan's entry trigger after the alert went out?
     True / False, or None when intraday bars are unavailable (never guessed). A TRIGGER-grade
@@ -194,15 +241,14 @@ def _plan_triggered(symbol: str, direction: str, trigger: float, sent_ts: str, g
     if symbol.upper() in CRYPTO_SYMS:
         return None
     try:
-        import yfinance as yf
-        h = yf.Ticker(symbol).history(period="1d", interval="5m", prepost=True)
-        if not len(h):
+        bars = _bars_5m_today(symbol)
+        if not bars:
             return None
         sent = datetime.fromisoformat(sent_ts)
-        h = h[h.index >= sent.replace(second=0, microsecond=0)]
-        if not len(h):
+        bars = [b for b in bars if b["t"] >= sent.replace(second=0, microsecond=0)]
+        if not bars:
             return None
-        return bool(h["High"].max() >= trigger) if direction != "SHORT" else bool(h["Low"].min() <= trigger)
+        return bool(max(b["h"] for b in bars) >= trigger) if direction != "SHORT" else bool(min(b["l"] for b in bars) <= trigger)
     except Exception:
         return None
 
@@ -219,18 +265,17 @@ def _alert_context(symbol: str, direction: str, trigger, sent_ts: str, grade: st
     trig = None
     if symbol.upper() not in CRYPTO_SYMS:
         try:
-            import yfinance as yf
-            h = yf.Ticker(symbol).history(period="1d", interval="5m", prepost=True)
-            if len(h):
+            h = _bars_5m_today(symbol)
+            if h:
                 sent = datetime.fromisoformat(sent_ts)
-                at = h[h.index <= sent]
-                if px is None and len(at):
-                    px = float(at["Open"].iloc[-1])
-                after = h[h.index >= sent.replace(second=0, microsecond=0)]
-                if len(after):
+                at = [b for b in h if b["t"] <= sent]
+                if px is None and at:
+                    px = float(at[-1]["o"])
+                after = [b for b in h if b["t"] >= sent.replace(second=0, microsecond=0)]
+                if after:
                     short = direction == "SHORT"
                     through_now = px is not None and (px <= trigger if short else px >= trigger)
-                    crossed = (after["Low"].min() <= trigger) if short else (after["High"].max() >= trigger)
+                    crossed = (min(b["l"] for b in after) <= trigger) if short else (max(b["h"] for b in after) >= trigger)
                     trig = bool(through_now or crossed)
         except Exception:
             pass

@@ -192,12 +192,55 @@ def premarket_stats(intraday, symbols: list[str]) -> dict[str, dict]:
     return out
 
 
+SRC_POSTURE_RH = "Robinhood daily"
+
+
+def rh_daily_frame(symbols: list[str], _fetch=None):
+    """Daily bars for the posture math from Robinhood (shared loader lib/daily_bars -> missionctrl bars.get_bars), shaped like
+    yf.download(group_by="column"): (Open|High|Low|Close|Volume, SYM) columns, naive session-date index. Returns
+    (frame or None, symbols Robinhood served). Closes are split-adjusted RAW (yfinance auto_adjust also folded dividends in).
+    A symbol the loader answers from a non-Robinhood source is left out so the caller can label its fallback."""
+    import pandas as pd
+    try:
+        if _fetch is None:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from lib.daily_bars import fetch_daily as _fetch
+        rows, src = _fetch(symbols, days=90, workers=1)
+    except Exception as e:  # noqa: BLE001
+        print(f"[morning_radar] Robinhood daily bars unavailable ({type(e).__name__}): yfinance fallback, not Robinhood", flush=True)
+        return None, set()
+    cols, served = {}, set()
+    for sym, bs in rows.items():
+        if not bs or not str(src.get(sym, "")).lower().startswith("robinhood"):
+            continue
+        idx = pd.DatetimeIndex([pd.Timestamp(b["t"][:10]) for b in bs])
+        for fld, k in (("Open", "o"), ("High", "h"), ("Low", "l"), ("Close", "c"), ("Volume", "v")):
+            cols[(fld, sym)] = pd.Series([b[k] for b in bs], index=idx)
+        served.add(sym)
+    if not cols:
+        return None, set()
+    return pd.DataFrame(cols), served
+
+
+POSTURE_SRC = {"label": SRC_POSTURE_RH}
+
+
 def build_signals() -> tuple[list[dict], int]:
+    import pandas as pd
     import yfinance as yf
     uni = universe()
     syms = sorted(uni)
-    daily = yf.download(" ".join(syms), period="4mo", interval="1d",
-                        progress=False, threads=True, group_by="column", auto_adjust=True)
+    daily, served = rh_daily_frame(syms)
+    rest = [s for s in syms if s not in served]
+    POSTURE_SRC["label"] = SRC_POSTURE_RH if not rest else (
+        "yfinance daily (not Robinhood)" if not served else f"{SRC_POSTURE_RH} + yfinance daily for {len(rest)} (not Robinhood)")
+    if rest:   # Robinhood did not serve these: Yahoo daily, labelled in the card footer
+        yd = yf.download(" ".join(rest), period="4mo", interval="1d",
+                         progress=False, threads=True, group_by="column", auto_adjust=True)
+        if len(rest) == 1 and not isinstance(yd.columns, pd.MultiIndex):
+            yd.columns = pd.MultiIndex.from_product([yd.columns, rest])
+        yd.index = yd.index.tz_localize(None) if getattr(yd.index, "tz", None) else yd.index
+        daily = yd if daily is None else pd.concat([daily, yd], axis=1)
     intra = yf.download(" ".join(syms), period="5d", interval="1m", prepost=True,
                         progress=False, threads=True, group_by="column", auto_adjust=True)
     posture = daily_posture(daily)
@@ -262,7 +305,7 @@ def card(rows: list[dict], nsyms: int, top: int) -> str:
         lines.append("Rules: no chase >+15%/5d. Momentum observation only.")
     srcs = sorted({r["src"] for r in rows})
     if srcs:
-        lines.append("PM volume/price: " + " + ".join(srcs) + " · posture: yfinance daily (not Robinhood)")
+        lines.append("PM volume/price: " + " + ".join(srcs) + " · posture: " + POSTURE_SRC["label"])
     return "\n".join(lines)
 
 

@@ -5,8 +5,9 @@ WHY THIS EXISTS: the original themes source (ainvest_refresh.py harvest_baskets)
 scrapes ainvest.com through the logged-in opencli/Chrome bridge. When Mike's
 Chrome isn't open+logged-in (e.g. after a WSL restart), the harvest returns 0
 baskets and the page goes BLANK. This generator is the ALWAYS-ON primary source:
-a curated set of thematic baskets whose 3-mo returns are computed from Yahoo's
-public chart endpoint (no key, no browser). The ainvest bridge harvest stays as
+a curated set of thematic baskets whose 3-mo returns are computed from Robinhood daily bars
+(shared loader lib/daily_bars; Mike 2026-12-07 Robinhood-first). Yahoo's public chart endpoint is the labelled fallback
+("Yahoo, not Robinhood") for any ticker Robinhood cannot serve (no key, no browser). The ainvest bridge harvest stays as
 optional enrichment but can never blank the page (empty-guard, see ainvest_refresh).
 
 Schema written == exactly what /api/ai-themes + AIThemesPage.tsx expect:
@@ -15,8 +16,20 @@ Schema written == exactly what /api/ai-themes + AIThemesPage.tsx expect:
 Empty-guard: if we cannot compute returns for ANY basket (network down), we KEEP
 the existing file rather than clobber it with empties.
 """
-import json, time, urllib.request, urllib.error
+import json, os, sys, time, urllib.request, urllib.error
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+# Cron runs this under /usr/bin/python3 (no pandas); the Robinhood loader needs pandas -> re-exec under the venv.
+_VENV = "/home/itsju/.venv/bin/python"
+try:
+    import pandas  # noqa: F401
+except ImportError:
+    if os.path.exists(_VENV) and os.environ.get("_AITL_REEXEC") != "1":
+        os.environ["_AITL_REEXEC"] = "1"
+        os.execv(_VENV, [_VENV] + sys.argv)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 OUT = Path("/AIWorkWSL/web/missionctrl/data/ainvest-themes.json")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -41,8 +54,37 @@ THEMES = [
 ]
 
 
+def _ret_from_closes(closes):
+    if len(closes) < 2:
+        return {"r3": None, "r1": None}
+    r3 = round(100 * (closes[-1] / closes[0] - 1), 1)
+    base1 = closes[-22] if len(closes) >= 22 else closes[0]
+    r1 = round(100 * (closes[-1] / base1 - 1), 1)
+    return {"r3": r3, "r1": r1}
+
+
+def rh_returns(syms, _fetch=None):
+    """{sym: {'r3','r1'}} from Robinhood daily bars (completed sessions, last 3 calendar months) + {sym: source}.
+    A ticker Robinhood cannot serve is simply absent (the caller falls back to Yahoo, labelled)."""
+    try:
+        if _fetch is None:
+            from lib.daily_bars import fetch_daily as _fetch
+        rows, src = _fetch(list(syms), days=70, workers=1)
+    except Exception as e:  # noqa: BLE001
+        print(f"robinhood daily bars unavailable: {type(e).__name__} - Yahoo fallback (not Robinhood)")
+        return {}, {}
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=92)).strftime("%Y-%m-%d")
+    out, srcs = {}, {}
+    for s, bs in rows.items():
+        if not str(src.get(s, "")).lower().startswith("robinhood"):
+            continue   # the loader answered from a non-Robinhood source: let Yahoo do it, labelled as such
+        closes = [b["c"] for b in bs if b["t"][:10] >= cutoff]
+        out[s], srcs[s] = _ret_from_closes(closes), "robinhood"
+    return out, srcs
+
+
 def returns(sym):
-    """{'r3','r1'} % returns from one Yahoo 3-mo fetch (1-mo = last ~21 sessions).
+    """YAHOO FALLBACK (not Robinhood): {'r3','r1'} % returns from one Yahoo 3-mo fetch (1-mo = last ~21 sessions).
     Returns {'r3':None,'r1':None} on failure."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=3mo&interval=1d"
     try:
@@ -64,12 +106,15 @@ def returns(sym):
 def main():
     # one fetch per unique ticker (cached), then equal-weight basket return
     uniq = sorted({t for _, _, ts in THEMES for t in ts})
-    rets = {}
-    for i, t in enumerate(uniq):
-        rets[t] = returns(t)
-        time.sleep(0.25)  # be polite to Yahoo
+    rets, rsrc = rh_returns(uniq)
+    for t in uniq:
+        if t not in rets:   # Robinhood did not serve it: Yahoo, labelled
+            rets[t] = returns(t)
+            rsrc[t] = "yahoo (not Robinhood: Robinhood had no bars)"
+            time.sleep(0.25)  # be polite to Yahoo
     ok = sum(1 for v in rets.values() if v.get("r3") is not None)
-    print(f"fetched {ok}/{len(uniq)} ticker returns")
+    n_rh = sum(1 for v in rsrc.values() if v == "robinhood")
+    print(f"fetched {ok}/{len(uniq)} ticker returns ({n_rh} Robinhood, {len(uniq) - n_rh} Yahoo fallback)")
 
     baskets = []
     for slug, name, tickers in THEMES:
@@ -92,7 +137,8 @@ def main():
         return
 
     out = {"categories": [b["category"] for b in baskets], "baskets": baskets,
-           "source": "curated+yahoo", "generated": int(time.time())}
+           "source": "curated+robinhood" if n_rh == len(uniq) else f"curated+robinhood ({n_rh}/{len(uniq)}) + yahoo (not Robinhood) fallback",
+           "generated": int(time.time())}
     OUT.write_text(json.dumps(out))
     print(f"WROTE {OUT} — {len(baskets)} baskets, {have_returns} with returns")
 

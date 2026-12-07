@@ -24,6 +24,14 @@ SPY_MOVE = 1.5     # |intraday %| on SPY
 
 
 def quote(sym):
+    if sym != "^VIX":   # stocks/ETFs: quote.v1 via price_guard.fresh (Robinhood first, send-guarded); Yahoo only as the fallback below
+        try:
+            import price_guard
+            q = price_guard.fresh([sym]).get(sym.upper()) or {}
+            if q.get("ok") and q.get("provider") == "robinhood" and isinstance(q.get("change_pct"), (int, float)):
+                return float(q["price"]), float(q["change_pct"])
+        except Exception:
+            pass
     if sym == "^VIX":   # Robinhood's VIX index first (DECISIONS R48); Yahoo fast_info below is the backup
         try:
             import price_guard
@@ -32,7 +40,7 @@ def quote(sym):
                 return rq["price"], rq["pct"]
         except Exception:
             pass
-    try:
+    try:   # YAHOO FALLBACK ("Yahoo, not Robinhood"): Robinhood had no fresh answer for this symbol
         fi = yf.Ticker(sym).fast_info
         cur = float(fi.last_price)
         prev = float(fi.previous_close)

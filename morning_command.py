@@ -640,7 +640,9 @@ def _overnight_line() -> str:
         parts.append(f"BTC ${btc[0]:,.0f} ({(btc[0] - btc[1]) / btc[1] * 100:+.1f}%)")
     if not parts:
         return ""
-    return "🌍 " + b("OVERNIGHT") + " " + esc(" · ".join(parts))
+    # KEPT ON YAHOO (RH switch 2026-12-07): futures (ES/NQ/CL), the 10Y yield, DXY and BTC are not served by Robinhood;
+    # BTC doctrine is Coinbase then Kraken (not changed here). The line says so.
+    return "🌍 " + b("OVERNIGHT") + " " + esc(" · ".join(parts) + " · Yahoo, not Robinhood")
 
 
 def _spy_levels_line() -> str:

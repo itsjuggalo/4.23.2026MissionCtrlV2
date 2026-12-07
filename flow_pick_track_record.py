@@ -25,12 +25,39 @@ STATE = Path.home() / ".openclaw" / "state"
 WIN = 0.3   # % move (in the pick's direction) to count as a win
 
 
+SRC_N = {"Robinhood": 0, "Yahoo, not Robinhood": 0}
+
+
+def _rh_close_on(ticker: str, date_str: str, cache: dict):
+    """Daily close on/after date_str from Robinhood daily bars (shared loader lib/daily_bars; per-ticker bars cached).
+    None when Robinhood does not answer - the caller falls back to Yahoo, labelled."""
+    rows = cache.setdefault(("_rh", ticker), None)
+    if rows is None:
+        try:
+            from lib.daily_bars import fetch_daily
+            r, src = fetch_daily([ticker], days=60, workers=1)
+            ok = str(src.get(ticker, "")).lower().startswith("robinhood")
+            rows = r.get(ticker) if ok else []
+        except Exception:
+            rows = []
+        cache[("_rh", ticker)] = rows
+    for b in rows or []:
+        if b["t"][:10] >= date_str:
+            return float(b["c"])
+    return None
+
+
 def _close_on(ticker: str, date_str: str, cache: dict):
-    """Daily close for ticker on date_str (YYYY-MM-DD). Cached. None if unavailable."""
+    """Daily close for ticker on date_str (YYYY-MM-DD). Cached. None if unavailable.
+    Robinhood first; yfinance only as the labelled fallback (counted in SRC_N, named in the post)."""
     key = (ticker, date_str)
     if key in cache:
         return cache[key]
-    val = None
+    val = _rh_close_on(ticker, date_str, cache)
+    if val is not None:
+        SRC_N["Robinhood"] += 1
+        cache[key] = val
+        return val
     try:
         import yfinance as yf
         from datetime import datetime as _dt, timedelta
@@ -38,6 +65,7 @@ def _close_on(ticker: str, date_str: str, cache: dict):
         h = yf.Ticker(ticker).history(start=date_str, end=(d + timedelta(days=4)).strftime("%Y-%m-%d"))
         if len(h):
             val = float(h["Close"].iloc[0])
+            SRC_N["Yahoo, not Robinhood"] += 1
     except Exception:
         val = None
     cache[key] = val
@@ -102,7 +130,8 @@ def main():
              f"Avg winner **{avg_win:+.1f}%** · avg loser **{avg_loss:+.1f}%**",
              f"Expectancy **{expectancy:+.2f}%/pick** ({gate})",
              f"Bullish {bull_hit:.0f}% ({len(bull)}) · Bearish {bear_hit:.0f}% ({len(bear)})",
-             f"\n_Graded pick-time → same-day close, direction-adjusted. Go-live gate: n≥50 ({n_gate}) + positive expectancy._"]
+             f"\n_Graded pick-time → same-day close, direction-adjusted. Go-live gate: n≥50 ({n_gate}) + positive expectancy._",
+             "_Closes: " + " · ".join(f"{k} ×{v}" for k, v in SRC_N.items() if v) + "_"]
     sd.post(sd.resolve_channel("flow-picks"), "\n".join(lines))
     print(f"[track-record] n={n} hit={hit:.0f}% exp={expectancy:+.2f}%", flush=True)
 

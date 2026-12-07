@@ -102,7 +102,8 @@ def fetch_yahoo_bars(ysym, rng="1y", interval="1d"):
 
 
 # Yahoo-sourced symbols appended AFTER the Alpaca list (futures: Mike asked for MNQ
-# dip-entry timing 2026-07-07). display name -> yahoo symbol
+# dip-entry timing 2026-07-07). display name -> yahoo symbol. KEPT on Yahoo (RH switch 2026-12-07): Robinhood serves no
+# futures bars, so MNQ=F has no Robinhood answer; the row says so.
 FUTURES = {"MNQ": "MNQ=F"}
 
 
@@ -194,7 +195,7 @@ if __name__ == "__main__":
     for disp, ysym in FUTURES.items():                      # MNQ etc via Yahoo
         row = analyze(disp, fetch_yahoo_bars(ysym))
         if row:
-            row["source"] = "yahoo"
+            row["source"] = "yahoo (not Robinhood: Robinhood has no futures bars)"
             rows.append(row)
     if not rows:
         sys.exit("refusing to write: no bars returned")

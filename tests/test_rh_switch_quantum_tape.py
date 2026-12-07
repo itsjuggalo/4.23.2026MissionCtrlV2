@@ -1,0 +1,44 @@
+"""quantum_tg._close_tape: SPY/QQQ/IWM from Robinhood quote.v1 (today's regular close); Yahoo only for what Robinhood missed. No network."""
+import sys
+from datetime import datetime
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import price_guard  # noqa: E402
+import quantum_tg  # noqa: E402
+
+
+class QC:
+    def __init__(self, today_syms):
+        self.today = today_syms
+
+    def get_canonical_quotes(self, syms):
+        s = syms[0]
+        now = datetime.now(quantum_tg.__dict__.get("ET") or __import__("zoneinfo").ZoneInfo("America/New_York")).isoformat()
+        if s == "^VIX":
+            return [{"price": 17.2, "as_of": now, "change": {"pct": -2.0}, "source": {"provider": "robinhood"}}]
+        if s in self.today:
+            return [{"price": 700.0, "as_of": now, "change": {"pct": -1.1}, "source": {"provider": "robinhood"}}]
+        return [{"price": None}]
+
+
+def _no_yahoo(monkeypatch):
+    import yfinance
+    def boom(*a, **k): raise AssertionError("Yahoo must not be called when Robinhood answered everything")
+    monkeypatch.setattr(yfinance, "download", boom)
+
+
+def test_all_robinhood_no_yahoo_call(monkeypatch):
+    _no_yahoo(monkeypatch)
+    monkeypatch.setattr(price_guard, "QC", QC({"SPY", "QQQ", "IWM"}))
+    t = quantum_tg._close_tape()
+    assert "SPY 700 (-1.1%)" in t and "SPY/QQQ/IWM: Robinhood quote.v1 regular close" in t and "VIX: Robinhood index" in t
+    assert "Yahoo" not in t
+
+
+def test_missing_etf_falls_back_labelled(monkeypatch):
+    import pandas as pd, yfinance
+    idx = pd.to_datetime(["2026-12-03", "2026-12-04"])
+    monkeypatch.setattr(yfinance, "download", lambda *a, **k: pd.concat({"Close": pd.DataFrame({"IWM": [100.0, 101.0]}, index=idx)}, axis=1))
+    monkeypatch.setattr(price_guard, "QC", QC({"SPY", "QQQ"}))
+    t = quantum_tg._close_tape()
+    assert "SPY/QQQ: Robinhood quote.v1" in t and "IWM: Yahoo daily close (not Robinhood), session 12-04" in t

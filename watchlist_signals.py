@@ -101,12 +101,33 @@ def score_swing(ind):
     return round(min(10.0, pts), 1), direction
 
 
+def _rh_daily_df(ticker, days=84, _fetch=None):
+    """Last ~120 calendar days (~84 sessions) of Robinhood daily bars as a yfinance-shaped OHLCV frame (shared loader
+    lib/daily_bars). None when Robinhood does not answer (caller falls back to Yahoo, labelled)."""
+    import pandas as pd
+    try:
+        if _fetch is None:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from lib.daily_bars import fetch_daily as _fetch
+        rows, src = _fetch([ticker], days=days, workers=1)
+    except Exception:
+        return None
+    bs = rows.get(ticker)
+    if not bs or not str(src.get(ticker, "")).lower().startswith("robinhood"):
+        return None
+    return pd.DataFrame({"Open": [b["o"] for b in bs], "High": [b["h"] for b in bs], "Low": [b["l"] for b in bs],
+                         "Close": [b["c"] for b in bs], "Volume": [b["v"] for b in bs]},
+                        index=pd.DatetimeIndex([pd.Timestamp(b["t"][:10]) for b in bs]))
+
+
 def swing_signals(tickers):
     import yfinance as yf
     out = []
     for t in tickers:
         try:
-            df = yf.Ticker(t).history(period="120d", interval="1d").dropna()
+            df, src = _rh_daily_df(t), "Robinhood daily"
+            if df is None:   # Robinhood did not answer: Yahoo daily, labelled "not Robinhood" on the row
+                df, src = yf.Ticker(t).history(period="120d", interval="1d").dropna(), "Yahoo daily (not Robinhood)"
             if len(df) < 50:
                 continue
             ind = _indicators(df)
@@ -116,7 +137,7 @@ def swing_signals(tickers):
             hiconv = score >= HICONV_SCORE
             entry = round(ind["last"], 2)
             out.append({"symbol": t, "dir": direction, "score": score, "entry": entry,
-                        "hiConv": hiconv})
+                        "hiConv": hiconv, "src": src})
         except Exception as e:
             print(f"  swing {t}: {e}", file=sys.stderr)
     out.sort(key=lambda r: r["score"], reverse=True)
@@ -124,7 +145,9 @@ def swing_signals(tickers):
 
 
 def day_signals(tickers):
-    """1-min momentum read → conf(0-100) + edge%. Status=WATCHING (no positions; auto-exec off)."""
+    """1-min momentum read → conf(0-100) + edge%. Status=WATCHING (no positions; auto-exec off).
+    KEPT ON YAHOO (RH switch 2026-12-07): Robinhood serves no 1-minute bars (5-minute minimum), and the read below is defined
+    on 1-minute bars; rows are labelled "Yahoo 1m (not Robinhood)"."""
     import yfinance as yf
     out = []
     for t in tickers:
@@ -152,7 +175,7 @@ def day_signals(tickers):
             recent = df["Close"].astype(float)
             edge = abs(round((recent.iloc[-1] / recent.iloc[-15] - 1) * 100, 2)) if len(recent) >= 15 else 0.0
             out.append({"symbol": t, "dir": direction, "conf": conf, "edge": edge,
-                        "entry": round(last, 2), "status": "WATCHING"})
+                        "entry": round(last, 2), "status": "WATCHING", "src": "Yahoo 1m (not Robinhood: no 1-minute bars)"})
         except Exception as e:
             print(f"  day {t}: {e}", file=sys.stderr)
     out.sort(key=lambda r: r["conf"], reverse=True)

@@ -145,7 +145,7 @@ def yahoo_last(symbol: str, interval: str = "5m", rng: str = "1d") -> list[float
 
 
 def check_vix() -> dict:
-    vix3m = yahoo_last("^VIX3M")           # VIX3M is not on Robinhood: Yahoo, not Robinhood
+    vix3m = yahoo_last("^VIX3M")           # VIX3M is not on Robinhood ("missing instrument", probed 2026-12-07): Yahoo, not Robinhood
     v = None
     try:   # VIX itself: Robinhood's index first (DECISIONS R48); Yahoo ^VIX below is the backup
         import price_guard
@@ -176,7 +176,9 @@ def _is_closing_bar(ts_iso: str) -> bool:
 
 
 def _yahoo_spy_bars(host: str = "query1") -> list[dict]:
-    """SPY 1-min bars from Yahoo's free chart endpoint (no key, one request) — primary
+    """KEPT ON YAHOO (RH switch 2026-12-07): Robinhood serves no 1-minute bars (5/10-minute minimum), and the z-score below
+    is defined on 1-minute returns, so a 5-minute substitute would change the statistic and its thresholds.
+    SPY 1-min bars from Yahoo's free chart endpoint (no key, one request) — primary
     source. Shaped like Alpaca's bars ({"t": iso_ts, "c": close}) so the z-score/
     closing-bar logic below doesn't care which source fed it."""
     d = _get(f"https://{host}.finance.yahoo.com/v8/finance/chart/SPY"
@@ -226,6 +228,8 @@ def check_spy_z() -> dict:
 
 
 def check_btc() -> dict:
+    # crypto: on Yahoo, doctrine says Coinbase then Kraken; Robinhood bars for BTC are not available to our token
+    # (RH switch 2026-12-07). Not changed here: alert-only early-warning proxy.
     closes = yahoo_last("BTC-USD", interval="5m", rng="1d")  # Yahoo rejects range=1h
     if len(closes) < 4:
         return {"btc_15m_pct": None}
