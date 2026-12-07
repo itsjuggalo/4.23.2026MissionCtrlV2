@@ -46,9 +46,19 @@ def test_missing_etf_falls_back_labelled(monkeypatch):
     assert "SPY/QQQ: Robinhood quote.v1" in t and "IWM: Yahoo daily close (not Robinhood), session 12-04" in t
 
 
-def test_after_close_window_close_tape_uses_yahoo_not_pre_auction_print(monkeypatch):
+def test_after_close_uses_official_close_only_once_posted():
     from zoneinfo import ZoneInfo
-    monkeypatch.setattr(price_guard, "QC", QC({"SPY", "QQQ", "IWM"}))
     et = ZoneInfo("America/New_York")
-    assert quantum_tg._rh_close("SPY", _now=datetime(2026, 12, 7, 16, 8, tzinfo=et)) is None        # quantum_eod's 16:08 run
-    assert quantum_tg._rh_close("SPY", _now=datetime(2026, 12, 7, 20, 5, tzinfo=et)) is not None     # after the official close posts
+    class Q2(QC):
+        def get_canonical_quotes(self, syms):
+            r = super().get_canonical_quotes(syms)
+            r[0]["as_of"] = datetime(2026, 12, 7, 16, 8, tzinfo=et).isoformat()
+            r[0]["change"] = {"pct": -1.1, "basis_value": 728.08, "basis_date": "2026-12-04"}
+            return r
+    price_guard.QC = Q2({"SPY"})
+    now = datetime(2026, 12, 7, 16, 8, tzinfo=et)
+    assert quantum_tg._rh_close("SPY", _now=now, _official=lambda s, d: None) is None     # not posted: Yahoo daily close, labelled
+    got = quantum_tg._rh_close("SPY", _now=now, _official=lambda s, d: 720.0)               # posted at any hour, no 20:00 clock
+    assert got[0] == 720.0 and round(got[1], 2) == round((720 / 728.08 - 1) * 100, 2)
+    late = datetime(2026, 12, 7, 23, 0, tzinfo=et)
+    assert quantum_tg._rh_close("SPY", _now=late, _official=lambda s, d: None) is None      # still not posted at 23:00: still no pre-auction print

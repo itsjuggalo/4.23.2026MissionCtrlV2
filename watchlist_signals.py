@@ -178,14 +178,15 @@ def _with_partial(df, ticker, now=None, _quote=None, _is_open=None, _fund=None):
 
 
 def _expected_session(now=None):
-    """The session whose bar a run NOW should be computed on: today from 16:00 ET on a trading day, else the previous trading day."""
+    """The session whose bar a run NOW should be computed on: today from that day's session close on a trading day (13:00 on an
+    early-close day, from the market calendar), else the previous trading day."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
     from pipeline.market_clock import clock as mc
     now = now or datetime.now(ZoneInfo("America/New_York"))
     d = now.date()
-    return d if (mc.is_trading_day(d) and now.hour >= 16) else mc.previous_trading_day(d)
+    return d if (mc.is_trading_day(d) and now >= mc.session_close(d)) else mc.previous_trading_day(d)
 
 
 def swing_signals(tickers):
