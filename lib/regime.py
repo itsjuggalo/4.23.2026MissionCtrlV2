@@ -4,7 +4,8 @@
 A cheap, honest heuristic the command-center embed and the bot's sidebar presence
 both consume so they speak one language: RISK-ON / NEUTRAL / RISK-OFF. Not a
 forecast — just "what kind of tape is this right now" so flow gets the right
-benchmark. yfinance under the hood, 90s file cache so the 2-3 min loops don't
+benchmark. SPY/VIX from Robinhood (quote.v1 + lib/rh_daily bars; Yahoo only as a labelled fallback);
+BTC stays Yahoo (crypto: doctrine says Coinbase, not changed here). 90s file cache so the 2-3 min loops don't
 hammer it. Never raises; returns a NEUTRAL stub on any failure.
 
   regime() -> {state, emoji, label, vix, spy_chg, spy_slope, btc_chg, line}
@@ -25,8 +26,35 @@ def _stub() -> dict:
             "line": "Regime: NEUTRAL (no data)"}
 
 
+def _rh_quote(sym: str):
+    """(price, pct change vs prior regular close, provider) from quote.v1 (Robinhood first). (None, None, None) on failure."""
+    try:
+        import price_guard
+        q = (price_guard.QC.get_canonical_quotes([sym]) or [None])[0] or {}
+        if q.get("price") is None:
+            return None, None, None
+        return float(q["price"]), (q.get("change") or {}).get("pct"), (q.get("source") or {}).get("provider")
+    except Exception:
+        return None, None, None
+
+
+def _spy_slope(price):
+    """% move across the last 10 daily closes. Robinhood daily bars end at the last COMPLETED session until hours after
+    the close, so today's quote is appended as the newest point when the series stops before today (the old Yahoo
+    series carried today's partial bar)."""
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    from lib import rh_daily
+    df, _src = rh_daily.daily("SPY", "1mo")
+    closes = [float(x) for x in df["Close"].tolist()]
+    if price is not None and df.index[-1].date() < _dt.datetime.now(ZoneInfo("America/New_York")).date():
+        closes.append(float(price))
+    closes = closes[-10:]
+    return (closes[-1] - closes[0]) / closes[0] * 100 if len(closes) >= 2 and closes[0] else 0.0
+
+
 def _compute() -> dict:
-    import yfinance as yf
+    import yfinance as yf   # BTC-USD only (crypto: Yahoo here, doctrine says Coinbase; not changed) + labelled fallbacks
 
     def _chg(sym, period="2d", interval="1d"):
         h = yf.Ticker(sym).history(period=period, interval=interval)
@@ -36,18 +64,16 @@ def _compute() -> dict:
         last = float(h["Close"].iloc[-1])
         return last, ((last - prev) / prev * 100 if prev else 0.0)
 
-    # SPY: intraday last for change, 10d daily for slope
-    spy_last, spy_chg = _chg("SPY")
+    # SPY: Robinhood quote.v1 for last + day change; 10 daily closes (Robinhood) for slope. Yahoo only if both fail.
+    spy_last, spy_chg, _prov = _rh_quote("SPY")
     try:
-        i = yf.Ticker("SPY").history(period="1d", interval="5m")
-        if len(i):
-            spy_last = float(i["Close"].iloc[-1])
-        d = yf.Ticker("SPY").history(period="10d", interval="1d")["Close"]
-        spy_slope = (float(d.iloc[-1]) - float(d.iloc[0])) / float(d.iloc[0]) * 100 if len(d) >= 2 else 0.0
-        if spy_chg is None and len(d) >= 2:
-            spy_chg = (float(d.iloc[-1]) - float(d.iloc[-2])) / float(d.iloc[-2]) * 100
+        spy_slope = _spy_slope(spy_last)
     except Exception:
         spy_slope = 0.0
+    if spy_last is None or spy_chg is None:   # Yahoo, not Robinhood: quote.v1 gave no SPY price/change
+        y_last, y_chg = _chg("SPY")
+        spy_last = spy_last if spy_last is not None else y_last
+        spy_chg = spy_chg if spy_chg is not None else y_chg
 
     vix_last = None
     try:   # VIX: Robinhood's index first (DECISIONS R48); Yahoo ^VIX is the backup

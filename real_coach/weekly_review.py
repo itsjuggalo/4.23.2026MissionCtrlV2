@@ -10,7 +10,7 @@ coach enforces (PROFILE.md standing rules):
 
 Output: per-fill grades + a week GPA, Telegram'd to trading_command and written
 to ~/portfolio/weekly_reviews/YYYY-MM-DD.md. Read-only vs brokers (mike.sqlite,
-unified_book.json, trade_tickets.json, yfinance). Advisory only — never trades.
+unified_book.json, trade_tickets.json, Robinhood daily bars). Advisory only — never trades.
 
 Cron (Sunday 11:00 ET): weekly_review.py --send
 """
@@ -184,28 +184,45 @@ def precheck_section(pcs: list[dict], real_buys: list[dict]) -> list[str]:
     return lines
 
 
-def load_closes(pairs: set[tuple[str, str]]) -> dict[str, "object"]:
-    """(sym, asset_class) -> yf close Series (1mo daily). Batched, fail-soft."""
-    try:
-        import yfinance as yf
-    except Exception:
-        return {}
-    want = sorted({symmod.ta_symbol(s, "crypto") if a == "crypto" else s for s, a in pairs})
-    if not want:
-        return {}
+def load_closes(pairs: set[tuple[str, str]], _daily_many=None) -> dict[str, "object"]:
+    """(sym, asset_class) -> close Series (2mo daily). Stocks/ETFs: Robinhood daily bars (lib/rh_daily batch endpoint;
+    Yahoo only for names Robinhood did not answer, labelled there). Crypto: Yahoo, not Robinhood (crypto stays off
+    Robinhood bars; doctrine says Coinbase; not changed). Batched, fail-soft. Closes are split-adjusted, not
+    dividend-adjusted (the old pull used auto_adjust=True; irrelevant for a 5-day run-up)."""
+    stocks = sorted({s for s, a in pairs if a != "crypto"})
+    cryptos = sorted({symmod.ta_symbol(s, "crypto") for s, a in pairs if a == "crypto"})
     out: dict[str, object] = {}
-    try:
-        raw = yf.download(" ".join(want), period="2mo", interval="1d", progress=False,
-                          threads=True, auto_adjust=True, group_by="ticker")
-        for t in want:
-            try:
-                ser = (raw[t]["Close"] if len(want) > 1 else raw["Close"]).dropna()
+    if stocks:
+        try:
+            import sys
+            if str(Path(__file__).resolve().parent.parent) not in sys.path:
+                sys.path.append(str(Path(__file__).resolve().parent.parent))
+            from lib import rh_daily
+            frames, _src = (_daily_many or rh_daily.daily_many)(stocks, "3mo")
+            for t, df in frames.items():
+                ser = df["Close"].dropna()
                 if len(ser):
                     out[t] = ser
-            except Exception:
-                pass
-    except Exception:
-        pass
+        except Exception:
+            pass
+    if cryptos:
+        try:
+            import yfinance as yf   # crypto: Yahoo, not Robinhood (doctrine says Coinbase; not changed)
+        except Exception:
+            return out
+        try:
+            raw = yf.download(" ".join(cryptos), period="2mo", interval="1d", progress=False,
+                              threads=True, auto_adjust=True, group_by="ticker")
+            for t in cryptos:
+                try:
+                    top = raw.columns.get_level_values(0) if hasattr(raw.columns, "levels") else []
+                    ser = (raw[t] if t in top else raw)["Close"].dropna()   # single ticker: yfinance may or may not nest it
+                    if len(ser):
+                        out[t] = ser
+                except Exception:
+                    pass
+        except Exception:
+            pass
     return out
 
 

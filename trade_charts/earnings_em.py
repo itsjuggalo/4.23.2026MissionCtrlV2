@@ -8,13 +8,13 @@ For every ticker with earnings in the next ~N trading days:
     (quarter-anchored: step back ~91d per quarter from the next earnings date, take the
     max abs close-to-close move in a small window around each anchor — robust when exact
     past earnings dates are unavailable, which they are here since lxml is missing so
-    yfinance.get_earnings_dates() fails).
+    yfinance.get_earnings_dates() fails; Robinhood's past report dates are not used so the method stays unchanged).
 Flags IV CHEAP vs own history — long-vol evidence (implied < historical) vs IV RICH vs own
 history (implied > historical). Grouped bar chart implied vs historical per ticker; caption
 highlights the IV CHEAP names.
 
 Ticker universe = a fixed majors list + (with --from-flow) the top premium names in today's
-live options-flow stream (READ-ONLY). Earnings date comes from yfinance .calendar.
+live options-flow stream (READ-ONLY). Earnings date: Robinhood marketdata/earnings (Yahoo .calendar only as a labelled fallback); chain + daily bars: Robinhood (lib/rh_options, lib/rh_daily).
 
 Usage:
   python3 earnings_em.py                       # majors + flow top, default 10-trading-day window
@@ -31,7 +31,6 @@ from collections import defaultdict
 import numpy as np, pandas as pd
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import yfinance as yf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chartlib                              # noqa: E402
@@ -51,9 +50,15 @@ def _mid(row):
     return (b + a) / 2 if (b and a) else (row.get("lastPrice", 0) or 0)
 
 
-def next_earnings(tk: yf.Ticker):
-    """Return next earnings date (date) or None."""
+def next_earnings(tk):
+    """Return next earnings date (date) or None. Robinhood first; Yahoo `.calendar` only when Robinhood errors."""
+    sym = getattr(tk, "symbol", None) or getattr(tk, "ticker", None)
     try:
+        from lib import rh_options
+        return rh_options.next_earnings(str(sym))
+    except Exception:
+        pass
+    try:   # Yahoo, not Robinhood: Robinhood earnings call failed
         cal = tk.calendar
         ed = cal.get("Earnings Date") if isinstance(cal, dict) else None
         if not ed:
@@ -66,7 +71,7 @@ def next_earnings(tk: yf.Ticker):
         return None
 
 
-def implied_move(tk: yf.Ticker, spot: float, earn: dt.date):
+def implied_move(tk, spot: float, earn: dt.date):
     """ATM straddle of the expiry JUST AFTER earnings / spot. Returns (em, expiry, dte, straddle)."""
     exps = tk.options
     if not exps:
@@ -89,15 +94,15 @@ def implied_move(tk: yf.Ticker, spot: float, earn: dt.date):
     return strad / spot, pick, dte, strad
 
 
-def historical_move(tk: yf.Ticker, next_ed: dt.date, n: int = 6):
+def historical_move(h, next_ed: dt.date, n: int = 6):
     """Mean abs 1-day reaction over the last ~n earnings, quarter-anchored from next_ed.
 
+    `h` = daily OHLC frame (Robinhood daily bars via lib/rh_daily, raw/split-adjusted), 2 years.
     Approximates past earnings dates by stepping back 91 days/quarter, then takes the max
     abs close-to-close move in a +/-4 trading-day window around each anchor (the gap IS the
     reaction). Returns (mean_em, [(date, pct)...]).
     """
-    h = tk.history(period="2y", interval="1d", auto_adjust=False)
-    if h.empty or len(h) < 30:
+    if h is None or h.empty or len(h) < 30:
         return None, []
     ret = (h["Close"] / h["Close"].shift(1) - 1).abs()
     idx = h.index
@@ -137,7 +142,8 @@ def flow_names(top: int):
 
 def assess(ticker: str, window_days: int | None):
     """Return a row dict or None (no earnings / out of window / no data)."""
-    tk = yf.Ticker(ticker)
+    from lib import rh_options, rh_daily
+    tk, spot0, chain_src = rh_options.open_chain(ticker)   # Robinhood chain + spot; Yahoo only as its labelled fallback
     earn = next_earnings(tk)
     if not earn:
         return None
@@ -145,15 +151,16 @@ def assess(ticker: str, window_days: int | None):
     days_out = (earn - today).days
     if window_days is not None and not (0 <= days_out <= window_days):
         return None  # earnings not in the window (or already passed)
-    spot = float(tk.history(period="1d")["Close"].iloc[-1])
+    spot = float(spot0)
     imp, expiry, dte, strad = implied_move(tk, spot, earn)
-    hist, det = historical_move(tk, earn)
+    bars, bars_src = rh_daily.daily(ticker, "2y")
+    hist, det = historical_move(bars, earn)
     if hist is None:
         return None
     cheap = imp < hist
     return dict(ticker=ticker, spot=spot, earn=earn, days_out=days_out,
                 implied=imp, historical=hist, expiry=expiry, dte=dte,
-                straddle=strad, cheap=cheap, hist_detail=det)
+                straddle=strad, cheap=cheap, hist_detail=det, chain_src=chain_src, bars_src=bars_src)
 
 
 def render(rows: list[dict], window_days: int | None) -> str:
@@ -227,7 +234,8 @@ def caption(rows: list[dict]) -> str:
         rl = ", ".join(f"{r['ticker']} (+{(r['implied']-r['historical'])*100:.1f}pt)" for r in rich)
         body += f"\n🟥 **IV RICH vs own history:** {rl}"
     return head + body + "\n_Implied = ATM straddle of the expiry just after earnings ÷ spot. " \
-                         "Historical = mean abs 1-day reaction, last ~6 earnings._"
+                         "Historical = mean abs 1-day reaction, last ~6 earnings. " \
+                         "Sources: " + "; ".join(sorted({r.get("chain_src", "chain n/a") for r in rows} | {r.get("bars_src", "bars n/a").split(" (last")[0] for r in rows})) + "._"
 
 
 def main():

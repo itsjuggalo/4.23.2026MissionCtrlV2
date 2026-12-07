@@ -98,6 +98,7 @@ def _spdr(etf: str) -> tuple[list[dict], str] | None:
 
 
 def _yahoo(etf: str) -> tuple[list[dict], str] | None:
+    # KEPT on Yahoo (probed 2026-12-07): Robinhood serves NO ETF holdings list; this is the last, labelled "top 10 only" leg.
     import yfinance as yf
     th = yf.Ticker(etf).funds_data.top_holdings
     if th is None or not len(th):

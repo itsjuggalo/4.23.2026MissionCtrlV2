@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """options.py — AUTOFILL an option contract from minimal input (just a ticker, or a
 ticker+strike+type), so the payoff diagram needs almost nothing typed. Uses the live
-yfinance chain for strike/premium/spot/expiry; Black-Scholes IV + greeks are computed
+Robinhood chain (lib/rh_options; Yahoo only as a labelled fallback) for strike/premium/spot/expiry; Black-Scholes IV + greeks are computed
 self-contained with stdlib math (no scipy/options_engine dependency).
 
     autofill(ticker, strike=None, opt_type=None, expiry=None, contracts=1) -> spec | None
 spec = {symbol, opt_type, strike, expiry, dte, spot, premium, contracts, iv, delta,
-        theta, breakeven}  → feeds chart_renderer.payoff_card.
+        theta, breakeven, source}  → feeds chart_renderer.payoff_card.
 """
 from __future__ import annotations
 
@@ -83,16 +83,11 @@ def _nearest_expiry(t, target_dte=35):
     return best
 
 
-def autofill(ticker, strike=None, opt_type=None, expiry=None, contracts=1, target_dte=35):
+def autofill(ticker, strike=None, opt_type=None, expiry=None, contracts=1, target_dte=35, _rh=None):
     """Fully-specified contract from minimal input. None on failure (never raises)."""
     try:
-        import yfinance as yf
-        t = yf.Ticker(ticker)
-        h = t.history(period="1d", interval="5m")
-        spot = float(h["Close"].iloc[-1]) if len(h) else None
-        if not spot:
-            h = t.history(period="1d")
-            spot = float(h["Close"].iloc[-1]) if len(h) else None
+        from lib import rh_options
+        t, spot, source = rh_options.open_chain(ticker, _rh=_rh)
         if not spot:
             return None
         opt_type = "put" if str(opt_type or "").lower().startswith("p") else "call"
@@ -126,7 +121,7 @@ def autofill(ticker, strike=None, opt_type=None, expiry=None, contracts=1, targe
                 "expiry": expiry, "dte": dte, "spot": round(spot, 2),
                 "premium": round(premium, 2), "contracts": int(contracts or 1),
                 "iv": round(iv * 100, 1), "delta": g["delta"], "theta": g["theta"],
-                "breakeven": be}
+                "breakeven": be, "source": source}
     except Exception as e:  # noqa: BLE001
         print(f"options.autofill error: {e}")
         return None

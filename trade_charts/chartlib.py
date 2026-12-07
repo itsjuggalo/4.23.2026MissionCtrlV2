@@ -30,11 +30,26 @@ STYLE = mpf.make_mpf_style(base_mpf_style="nightclouds", marketcolors=_MC,
                                "axes.titlecolor": "#e6edf3"})
 
 
-def fetch(ticker: str, period="6mo", interval="1d") -> pd.DataFrame:
+def fetch_labeled(ticker: str, period="6mo", interval="1d") -> tuple[pd.DataFrame, str]:
+    """(OHLCV frame, source label). Daily bars come from Robinhood (lib/rh_daily; Yahoo only as a labelled
+    fallback). Intraday bars stay Yahoo: Robinhood intraday volume is lit-only (~30% of consolidated) and its
+    history is ~5 sessions (5m) / 3 months (1h), so volume math and longer windows keep the Yahoo feed."""
+    if interval == "1d":
+        import sys as _sys
+        _root = str(Path(__file__).resolve().parent.parent)
+        if _root not in _sys.path:
+            _sys.path.append(_root)
+        from lib import rh_daily
+        df, src = rh_daily.daily(ticker, period)
+        return df[["Open", "High", "Low", "Close", "Volume"]].dropna(), src
     df = yf.Ticker(ticker).history(period=period, interval=interval, auto_adjust=False)
     if df.empty:
         raise ValueError(f"no data for {ticker}")
-    return df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+    return df[["Open", "High", "Low", "Close", "Volume"]].dropna(), f"Yahoo {interval} bars (not Robinhood: intraday volume/history)"
+
+
+def fetch(ticker: str, period="6mo", interval="1d") -> pd.DataFrame:
+    return fetch_labeled(ticker, period, interval)[0]
 
 
 def _rsi(close: pd.Series, n=14) -> pd.Series:

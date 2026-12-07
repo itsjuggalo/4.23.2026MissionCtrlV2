@@ -16,7 +16,7 @@ computes two classic breadth reads:
 Renders a half-circle gauge (% above 200MA, colored by zone) plus an A/D bar, and
 captions the reading + what it means for trusting today's options-flow signals.
 
-Read-only on all data. yfinance for OHLCV (200d window). NO emojis in matplotlib
+Read-only on all data. Robinhood daily bars (lib/rh_daily, batch endpoint) for OHLCV (200d window); Yahoo only as a labelled fallback. NO emojis in matplotlib
 titles (font lacks them) — emojis only in the Discord/TG caption text.
 
 Usage: python3 breadth.py [--channel market-regime] [--dry]
@@ -29,7 +29,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Wedge, Circle
-import yfinance as yf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chartlib  # noqa: E402  (shared dark theme + OUT path)
@@ -88,11 +87,15 @@ def _zone(pct: float) -> tuple[str, str, str]:
             "Bullish flow least reliable here; favor put protection / spreads.")
 
 
-def compute() -> dict:
-    """Download 1y daily closes for the basket; compute %>200MA and advance/decline."""
-    # batch download is fast + polite; auto_adjust for clean MA
-    data = yf.download(BASKET, period="1y", interval="1d",
-                       auto_adjust=True, progress=False, group_by="ticker", threads=True)
+def compute(_daily_many=None) -> dict:
+    """Daily closes for the basket (Robinhood batch endpoint; Yahoo only for names Robinhood did not answer, labelled);
+    compute %>200MA and advance/decline. Closes are split-adjusted, NOT dividend-adjusted (the old Yahoo pull used
+    auto_adjust=True); Robinhood's last bar is the last COMPLETED session until hours after the close."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from lib import rh_daily
+    frames, srcs = (_daily_many or rh_daily.daily_many)(BASKET, "2y")   # 2y: >= 200 sessions for the 200MA
+    data = {t: f for t, f in frames.items()}
+    last_bar = None
     above = 0
     counted = 0
     adv = 0
@@ -106,18 +109,18 @@ def compute() -> dict:
         except Exception:
             close = None
         if close is None or len(close) < 200:
-            # fall back to a per-ticker fetch (batch row may be short/missing)
-            try:
-                close = chartlib.fetch(t, period="1y")["Close"].dropna()
-            except Exception:
-                missing.append(t)
-                continue
+            missing.append(t)   # no per-ticker retry loop: Robinhood batch + one Yahoo batch already tried
+            continue
         if len(close) < 200:
             missing.append(t)
             continue
         ma200 = close.rolling(200).mean().iloc[-1]
         last = float(close.iloc[-1])
         prev = float(close.iloc[-2])
+        try:
+            last_bar = max(last_bar or close.index[-1], close.index[-1])
+        except Exception:
+            pass
         counted += 1
         if last > ma200:
             above += 1
@@ -128,8 +131,10 @@ def compute() -> dict:
         else:
             flat += 1
     pct = round(100 * above / counted) if counted else 0
+    n_rh = sum(1 for t in BASKET if str(srcs.get(t, "")).startswith("Robinhood"))
     return dict(pct=pct, above=above, counted=counted, adv=adv, dec=dec,
-                flat=flat, missing=missing)
+                flat=flat, missing=missing, last_bar=(last_bar.strftime('%m-%d') if last_bar is not None else None), source=f"Robinhood daily bars ({n_rh}/{len(BASKET)} names)"
+                + (f"; {len(srcs) - n_rh} Yahoo (not Robinhood)" if len(srcs) > n_rh else ""))
 
 
 def _gauge(ax, pct: float, color: str):
@@ -212,9 +217,10 @@ def caption(r: dict) -> str:
     arrow = "📈" if adv > dec else ("📉" if dec > adv else "➖")
     return (
         f"{emoji} **Market Breadth — {pct}% above 200MA** ({label})\n"
-        f"{arrow} Advance/Decline today: **{adv} up / {dec} down** (A/D {ad:.2f}), "
+        f"{arrow} Advance/Decline (last completed session): **{adv} up / {dec} down** (A/D {ad:.2f}), "
         f"basket of {r['counted']} large caps.\n"
-        f"**What it means for flow:** {meaning}"
+        f"**What it means for flow:** {meaning}\n"
+        f"_Source: {r.get('source', 'n/a')}; last bar {r.get('last_bar') or 'n/a'} (as_of = that session's close)_"
     )
 
 

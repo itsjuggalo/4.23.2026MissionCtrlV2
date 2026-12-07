@@ -12,7 +12,7 @@ Four drill categories, each mapped to a standing rule:
   oversize       — the >10×-median YOLO buys at the moment of buy  (rule 4: sizing)
 
 Writes ~/portfolio/replay_drills.json (served by missionctrl /api/replay-drills).
-Read-only vs brokers: mike.sqlite + yfinance only. Re-run any time; drill ids are
+Read-only vs brokers: mike.sqlite + Robinhood daily bars only (Yahoo for crypto / older windows). Re-run any time; drill ids are
 stable (category + symbol + entry date) so answered history survives rebuilds.
 """
 from __future__ import annotations
@@ -62,17 +62,41 @@ CORRECT = {"hard_stop": "exit", "dead_bag": "strength",
            "early_exit": "trail", "oversize": "cut"}
 
 
-def yf_closes(sym: str, ac: str, start: str, end: str):
-    """daily Close series (auto-adjusted) or None."""
+def yf_closes(sym: str, ac: str, start: str, end: str, _rh=None):
+    """daily Close series or None; `.attrs["source"]` names the feed. Stocks/ETFs: Robinhood daily bars (lib/rh_daily; raw
+    closes, split-adjusted, NOT dividend-adjusted, which is what Mike saw on screen) when the window lies inside
+    Robinhood's 5-year span; older windows and every failure: Yahoo auto-adjusted closes (labelled "not Robinhood").
+    Crypto: Yahoo, not Robinhood (crypto stays off Robinhood bars; doctrine says Coinbase; not changed)."""
+    if ac != "crypto":
+        try:
+            import sys
+            import pandas as pd
+            if str(Path(__file__).resolve().parent.parent) not in sys.path:
+                sys.path.append(str(Path(__file__).resolve().parent.parent))
+            from lib import rh_daily
+            df, src = (_rh or rh_daily.daily)(sym, "5y")
+            idx = df.index.tz_localize(None) if df.index.tz is not None else df.index
+            if src.startswith("Robinhood") and len(df) and idx[0] <= pd.Timestamp(start) + pd.Timedelta(days=5):
+                ser = df["Close"].copy()
+                ser.index = idx
+                ser = ser[(ser.index >= pd.Timestamp(start)) & (ser.index < pd.Timestamp(end))].dropna()
+                if len(ser) >= 15:
+                    ser.attrs["source"] = src
+                    return ser
+        except Exception:
+            pass
     try:
-        import yfinance as yf
+        import yfinance as yf   # Yahoo, not Robinhood: crypto, windows older than Robinhood's 5 years, or a Robinhood failure
         t = symmod.ta_symbol(sym, "crypto") if ac == "crypto" else sym
         df = yf.download(t, start=start, end=end, interval="1d", progress=False,
                          auto_adjust=True, threads=False)
         ser = df["Close"].dropna()
         if hasattr(ser, "columns"):   # single ticker sometimes still multi-col
             ser = ser.iloc[:, 0].dropna()
-        return ser if len(ser) >= 15 else None
+        if len(ser) >= 15:
+            ser.attrs["source"] = "Yahoo auto-adjusted closes (not Robinhood)"
+            return ser
+        return None
     except Exception:
         return None
 
@@ -92,7 +116,8 @@ def build_series(sym, ac, entry_at, exit_at, pre_days=45, post_days=32):
     base = vals[ei]
     if base <= 0:
         return None
-    return {"dates": dates, "vals": [round(v / base * 100, 2) for v in vals], "entry_idx": ei}
+    return {"dates": dates, "vals": [round(v / base * 100, 2) for v in vals], "entry_idx": ei,
+            "source": ser.attrs.get("source")}
 
 
 def first_idx_below(s, entry_idx, pct, end_idx=None):

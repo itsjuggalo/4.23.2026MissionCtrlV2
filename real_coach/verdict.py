@@ -36,6 +36,37 @@ FUND_TTL = 24 * 3600
 
 
 # ── fundamentals-lite (stocks only, cached 24h, fail-open) ─────────────────────
+def _rh_fundamentals(sym: str, _get=None) -> dict:
+    """{target, rec, earnings} from Robinhood (read-only GETs): mean analyst price target, a plain consensus word from the
+    buy/hold/sell counts (>= 50% buys -> "buy", >= 50% sells -> "sell", else "hold", with the counts), next report date.
+    Raises when Robinhood has no instrument or no ratings, so the caller labels the Yahoo fallback."""
+    import sys
+    if str(Path(__file__).resolve().parent.parent) not in sys.path:
+        sys.path.append(str(Path(__file__).resolve().parent.parent))
+    from lib import rh_daily, rh_options
+    get = _get or rh_daily._get_json
+    rsym = rh_daily.rh_sym(sym)
+    ins = (get(f"instruments/?symbol={rsym}").get("results") or [])
+    if not ins:
+        raise ValueError("no Robinhood instrument")
+    summ = (get(f"midlands/ratings/{ins[0]['id']}/") or {}).get("summary") or {}
+    nb, nh, ns = (int(summ.get(k) or 0) for k in ("num_buy_ratings", "num_hold_ratings", "num_sell_ratings"))
+    tot = nb + nh + ns
+    out = {"target": float(summ["mean_price_target"]) if summ.get("mean_price_target") else None}
+    if tot:
+        word = "buy" if nb / tot >= 0.5 else "sell" if ns / tot >= 0.5 else "hold"
+        out["rec"] = f"{word} ({nb}B/{nh}H/{ns}S)"
+    try:
+        ed = rh_options.next_earnings(sym, _get=get)
+        if ed:
+            out["earnings"] = str(ed)
+    except Exception:
+        pass
+    if out["target"] is None and "rec" not in out:
+        raise ValueError("no Robinhood analyst ratings")
+    return out
+
+
 def fundamentals(sym: str) -> dict:
     cache = {}
     try:
@@ -46,21 +77,26 @@ def fundamentals(sym: str) -> dict:
     if rec and (time.time() - rec.get("at", 0)) < FUND_TTL:
         return rec
     out = {"at": time.time()}
-    try:
-        import yfinance as yf
-        t = yf.Ticker(sym)
-        info = t.info or {}
-        out["target"] = info.get("targetMeanPrice")
-        out["rec"] = info.get("recommendationKey")
-        try:
-            cal = t.calendar
-            ed = (cal or {}).get("Earnings Date")
-            if ed:
-                out["earnings"] = str(ed[0] if isinstance(ed, (list, tuple)) else ed)[:10]
+    try:   # Robinhood first: analyst consensus (midlands/ratings) + next report date (marketdata/earnings)
+        out.update(_rh_fundamentals(sym))
+        out["source"] = "Robinhood analyst ratings + earnings calendar"
+    except Exception:
+        try:   # Yahoo, not Robinhood: the Robinhood reads failed
+            import yfinance as yf
+            t = yf.Ticker(sym)
+            info = t.info or {}
+            out["target"] = info.get("targetMeanPrice")
+            out["rec"] = info.get("recommendationKey")
+            out["source"] = "Yahoo (not Robinhood: Robinhood fundamentals failed)"
+            try:
+                cal = t.calendar
+                ed = (cal or {}).get("Earnings Date")
+                if ed:
+                    out["earnings"] = str(ed[0] if isinstance(ed, (list, tuple)) else ed)[:10]
+            except Exception:
+                pass
         except Exception:
             pass
-    except Exception:
-        pass
     cache[sym] = out
     try:
         bookmod.atomic_write(FUND_CACHE, cache)

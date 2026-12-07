@@ -26,7 +26,6 @@ import numpy as np
 import pandas as pd
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import yfinance as yf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # 05_AUTOMATION/scripts
 import chartlib                               # noqa: E402  (same dir)
@@ -112,7 +111,7 @@ def _chain_oi(tk, expiry: str) -> int:
 def _pick_monthly(tk, exps, today, min_dte=20, max_dte=45, min_oi=200):
     """
     Nearest standard monthly (3rd-Friday) within ~20-45 DTE that actually carries OI.
-    GEX is meaningless without open interest, and yfinance OI is often sparse/delayed
+    GEX is meaningless without open interest, and the chain's OI is often sparse/delayed
     on near-dated weeklies, so we VERIFY OI on candidates and fall back to the most-liquid
     expiry rather than a hollow one.
     """
@@ -170,13 +169,20 @@ def owner_flip(ticker: str, now: dt.datetime | None = None, path: Path = GEX_FAC
 
 
 def compute_gex(ticker: str, strikes_window: int = 0):
-    tk = yf.Ticker(ticker)
-    hist = tk.history(period="5d")["Close"].dropna()
-    if hist.empty:
+    from lib import rh_options
+    tk, spot, chain_src = rh_options.open_chain(ticker)   # Robinhood chain + spot; Yahoo only as its labelled fallback
+    if not spot:
         raise ValueError("no spot")
-    spot = float(hist.iloc[-1])
-    # remedial W4 item 21: the caption names the spot's source + bar date (Yahoo daily bar, not Robinhood)
-    spot_src = f"Yahoo daily bar {hist.index[-1].strftime('%m-%d')}, not Robinhood"
+    # remedial W4 item 21: the caption names the spot's source + data time
+    if chain_src == rh_options.SOURCE:
+        import spotsrc
+        try:
+            _t = dt.datetime.fromisoformat(str(tk.spot_time).replace("Z", "+00:00"))
+        except Exception:
+            _t = None
+        spot_src = f"Robinhood last trade {spotsrc.et_hm(_t)}"
+    else:
+        spot_src = f"Yahoo latest close, not Robinhood ({chain_src})"
     exps = tk.options
     if not exps:
         raise ValueError("no options")
@@ -234,7 +240,7 @@ def compute_gex(ticker: str, strikes_window: int = 0):
             flip = x0 + (x1 - x0) * (0 - y0) / (y1 - y0) if (y1 - y0) else x0
             break
 
-    flip_src = "cumulative OI GEX on this Yahoo chain" if flip is not None else None
+    flip_src = f"cumulative OI GEX on this {chain_src}" if flip is not None else None
     if flip is None:
         flip, flip_src = owner_flip(ticker)
         if flip is None:

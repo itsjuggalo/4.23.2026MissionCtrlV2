@@ -2,7 +2,7 @@
 """score_decisions.py — nightly outcome scorer for the decision ledger (cron 17:45 ET).
 
 For every ledger row with a matured horizon (T+1/7/30 calendar days) and no score
-yet: reprice the symbol (yfinance stocks / CoinGecko-alias crypto via yfinance),
+yet: reprice the symbol (Robinhood quote.v1 for stocks / CoinGecko-alias crypto via yfinance),
 store pnl_pct vs price_at, and judge verdict_right:
   TRIM / EXIT / EXIT_ON_BOUNCE right  → price did NOT rise >+5% after the call
   HOLD / ADD right                    → price did NOT fall <−5% after the call
@@ -32,6 +32,15 @@ def latest_price(sym: str, broker_ac: str) -> float | None:
             d = symmod.cg_prices([sym]).get(sym)
             if d and d.get("usd"):
                 return float(d["usd"])
+        if broker_ac != "crypto":   # stocks/ETFs: quote.v1 (Robinhood first), then Robinhood's last completed daily close
+            from lib import rh_daily
+            q = rh_daily.quote_prices([sym]).get(sym.upper())
+            if q:
+                return q[0]
+            df, _src = rh_daily.daily(sym, "5d")
+            if len(df):
+                return float(df["Close"].iloc[-1])
+        # crypto: on Yahoo, doctrine says Coinbase; not changed (CoinGecko above, Yahoo only when it has no price)
         import yfinance as yf
         t = symmod.ta_symbol(sym, broker_ac)
         h = yf.Ticker(t).history(period="5d", interval="1d")
