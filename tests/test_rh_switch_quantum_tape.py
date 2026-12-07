@@ -2,9 +2,11 @@
 import sys
 from datetime import datetime
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import price_guard  # noqa: E402
-import quantum_tg  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
+price_guard = load("price_guard")
+quantum_tg = load("quantum_tg")
 
 
 class QC:
@@ -42,3 +44,11 @@ def test_missing_etf_falls_back_labelled(monkeypatch):
     monkeypatch.setattr(price_guard, "QC", QC({"SPY", "QQQ"}))
     t = quantum_tg._close_tape()
     assert "SPY/QQQ: Robinhood quote.v1" in t and "IWM: Yahoo daily close (not Robinhood), session 12-04" in t
+
+
+def test_after_close_window_close_tape_uses_yahoo_not_pre_auction_print(monkeypatch):
+    from zoneinfo import ZoneInfo
+    monkeypatch.setattr(price_guard, "QC", QC({"SPY", "QQQ", "IWM"}))
+    et = ZoneInfo("America/New_York")
+    assert quantum_tg._rh_close("SPY", _now=datetime(2026, 12, 7, 16, 8, tzinfo=et)) is None        # quantum_eod's 16:08 run
+    assert quantum_tg._rh_close("SPY", _now=datetime(2026, 12, 7, 20, 5, tzinfo=et)) is not None     # after the official close posts

@@ -1,13 +1,14 @@
 """aime_discord_bot._grade_ticker: the live price is Robinhood quote.v1 first; Yahoo only as a labelled fallback. No network."""
 import sys, types
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
 
 
 def _load():
-    import importlib
     try:
-        return importlib.import_module("aime_discord_bot")
+        return load("aime_discord_bot")
     except Exception as e:  # discord import / token at import time
         import pytest
         pytest.skip(f"aime_discord_bot not importable here: {type(e).__name__}")
@@ -15,7 +16,8 @@ def _load():
 
 def test_last_price_robinhood_then_labelled_yahoo(monkeypatch):
     m = _load()
-    import price_guard, pandas as pd
+    import pandas as pd
+    price_guard = load("price_guard")
     calls = []
     yf = types.ModuleType("yfinance")
     yf.Ticker = lambda s: types.SimpleNamespace(history=lambda **k: (calls.append(1), pd.DataFrame({"Close": [7.0]}))[1])

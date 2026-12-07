@@ -2,8 +2,10 @@
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import morning_radar as m  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
+m = load("morning_radar")
 
 
 def _bars(n=60):

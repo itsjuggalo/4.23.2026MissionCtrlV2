@@ -120,12 +120,52 @@ def _rh_daily_df(ticker, days=84, _fetch=None):
                         index=pd.DatetimeIndex([pd.Timestamp(b["t"][:10]) for b in bs]))
 
 
+def _with_partial(df, ticker, now=None, _quote=None, _is_open=None):
+    """During the regular session Robinhood's daily series ends at the PRIOR session (today's bar posts hours after 16:00),
+    so score/direction/entry would use yesterday's close. Append today's PARTIAL bar from the quote.v1 price - only while the
+    market calendar says the regular session is open now (holidays/early closes via pipeline/market_clock; never weekday +
+    16:00), the series stops before today, and the quote's own as_of is today. After 16:00 nothing is appended: Robinhood's
+    last trade is the pre-auction print, not the official close (DATA_SOURCES.md), so the series ends at the prior session.
+    Returns (df, partial_label_or_None)."""
+    import pandas as pd
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    now = now or datetime.now(et)
+    try:
+        if _is_open is None:
+            sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+            from pipeline.market_clock import clock as _mc
+            _is_open = _mc.is_open
+        if not _is_open(now) or df.index[-1].date() >= now.date():
+            return df, None
+        if _quote is None:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import price_guard
+            def _quote(t):
+                q = (price_guard.QC.get_canonical_quotes([t]) or [None])[0] or {}
+                ok = (q.get("source") or {}).get("provider") == "robinhood" and q.get("price") is not None and q.get("as_of")
+                return (float(q["price"]), str(q["as_of"])) if ok else None
+        got = _quote(ticker)
+        if not got or datetime.fromisoformat(got[1]).astimezone(et).date() != now.date():
+            return df, None
+        px, as_of = got
+        row = pd.DataFrame({"Open": [px], "High": [px], "Low": [px], "Close": [px], "Volume": [0.0]},
+                           index=pd.DatetimeIndex([pd.Timestamp(now.date())]))
+        return pd.concat([df, row]), f"partial today bar from quote.v1 {as_of[11:16]} ET"
+    except Exception:
+        return df, None
+
+
 def swing_signals(tickers):
     import yfinance as yf
     out = []
     for t in tickers:
         try:
             df, src = _rh_daily_df(t), "Robinhood daily"
+            if df is not None:
+                df, part = _with_partial(df, t)
+                src = f"Robinhood daily + {part}" if part else f"Robinhood daily, last bar {df.index[-1].date()}"
             if df is None:   # Robinhood did not answer: Yahoo daily, labelled "not Robinhood" on the row
                 df, src = yf.Ticker(t).history(period="120d", interval="1d").dropna(), "Yahoo daily (not Robinhood)"
             if len(df) < 50:

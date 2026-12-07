@@ -2,7 +2,9 @@
 import sys, types
 from pathlib import Path
 from unittest import mock
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
 
 
 def _yf(calls):
@@ -19,10 +21,9 @@ def _yf(calls):
 
 
 def test_alert_checker_last_robinhood_first(monkeypatch):
-    import price_guard
-    sys.modules.pop("alert_checker", None)
+    price_guard = load("price_guard")
     try:
-        import alert_checker as m
+        m = load("alert_checker")
     except Exception:
         import pytest; pytest.skip("alert_checker imports a Discord token at import time")
     calls = []
@@ -34,7 +35,7 @@ def test_alert_checker_last_robinhood_first(monkeypatch):
 
 
 def test_track_record_close_robinhood_first(monkeypatch):
-    import flow_pick_track_record as m
+    m = load("flow_pick_track_record")
     calls = []
     monkeypatch.setitem(sys.modules, "yfinance", _yf(calls))
     rows = [{"t": "2026-12-03T05:00:00Z", "c": 10.0}, {"t": "2026-12-04T05:00:00Z", "c": 11.0}]

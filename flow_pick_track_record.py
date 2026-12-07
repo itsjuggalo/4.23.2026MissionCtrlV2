@@ -28,6 +28,9 @@ WIN = 0.3   # % move (in the pick's direction) to count as a win
 SRC_N = {"Robinhood": 0, "Yahoo, not Robinhood": 0}
 
 
+# Runs Fri 16:15 ET and grades only days BEFORE today ("only fully-closed days"), so Robinhood's daily bars (today's bar posts
+# hours after 16:00) are complete for every date asked. Today's session is never graded here; if a bar were missing
+# the Yahoo fallback below is labelled "not Robinhood" in the post (Rule 16).
 def _rh_close_on(ticker: str, date_str: str, cache: dict):
     """Daily close on/after date_str from Robinhood daily bars (shared loader lib/daily_bars; per-ticker bars cached).
     None when Robinhood does not answer - the caller falls back to Yahoo, labelled."""

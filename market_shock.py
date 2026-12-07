@@ -23,12 +23,16 @@ VIX_JUMP = 10.0    # % spike on the day
 SPY_MOVE = 1.5     # |intraday %| on SPY
 
 
+SRC: dict[str, str] = {}   # symbol -> "Robinhood" | "Yahoo, not Robinhood" (named in the alert)
+
+
 def quote(sym):
     if sym != "^VIX":   # stocks/ETFs: quote.v1 via price_guard.fresh (Robinhood first, send-guarded); Yahoo only as the fallback below
         try:
             import price_guard
             q = price_guard.fresh([sym]).get(sym.upper()) or {}
             if q.get("ok") and q.get("provider") == "robinhood" and isinstance(q.get("change_pct"), (int, float)):
+                SRC[sym] = "Robinhood"
                 return float(q["price"]), float(q["change_pct"])
         except Exception:
             pass
@@ -37,6 +41,7 @@ def quote(sym):
             import price_guard
             rq = price_guard.index_quote(sym)
             if rq and rq["source"] == "Robinhood index" and isinstance(rq.get("pct"), (int, float)):
+                SRC[sym] = "Robinhood"
                 return rq["price"], rq["pct"]
         except Exception:
             pass
@@ -44,6 +49,7 @@ def quote(sym):
         fi = yf.Ticker(sym).fast_info
         cur = float(fi.last_price)
         prev = float(fi.previous_close)
+        SRC[sym] = "Yahoo, not Robinhood"
         return cur, ((cur - prev) / prev * 100 if prev else 0.0)
     except Exception:
         return None, None
@@ -72,11 +78,11 @@ def main():
     spy, spyp = quote("SPY")
     if vix is not None:
         if vix >= VIX_LEVEL and f"VIXLVL:{today}" not in seen:
-            alerts.append(f"🌋 **VIX {vix:.1f}** ({vixp:+.0f}% today) — elevated fear. "
+            alerts.append(f"🌋 **VIX {vix:.1f}** ({vixp:+.0f}% today, {SRC.get('^VIX', '?')}) — elevated fear. "
                           f"Risk-off: tighten stops, cut size, favor defined-risk.")
             seen.add(f"VIXLVL:{today}")
         elif vixp is not None and vixp >= VIX_JUMP and f"VIXJMP:{today}" not in seen:
-            alerts.append(f"🌋 **VIX spiking** {vix:.1f} ({vixp:+.0f}% today) — "
+            alerts.append(f"🌋 **VIX spiking** {vix:.1f} ({vixp:+.0f}% today, {SRC.get('^VIX', '?')}) — "
                           f"volatility expanding. Be cautious adding risk.")
             seen.add(f"VIXJMP:{today}")
     if spy is not None and spyp is not None and abs(spyp) >= SPY_MOVE:
@@ -84,7 +90,7 @@ def main():
         if key not in seen:
             icon = "🔻" if spyp < 0 else "🚀"
             verb = "dropping" if spyp < 0 else "ripping"
-            alerts.append(f"{icon} **SPY {spyp:+.1f}%** today — market {verb} hard. "
+            alerts.append(f"{icon} **SPY {spyp:+.1f}%** today ({SRC.get('SPY', '?')}) — market {verb} hard. "
                           f"Check exposure across your book.")
             seen.add(key)
     if alerts:

@@ -4,8 +4,10 @@ import sys, unittest
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from unittest import mock
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import fomc_go as m  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
+m = load("fomc_go")
 
 
 def fake(move):
@@ -61,6 +63,8 @@ class RobinhoodFirst(unittest.TestCase):
         self.assertAlmostEqual(mv["SPY"], 0.4, places=2)
         self.assertEqual(verdict, "dovish")
         self.assertIn("src Robinhood 5-min bars, as of", msg)
+        last_start = rh["SPY"][-1][0]
+        self.assertEqual(m._AS_OF["SPY"], (last_start + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))   # END of the bar
         self.assertNotIn("Yahoo", msg)
 
     def test_missing_symbol_falls_back_labelled(self):

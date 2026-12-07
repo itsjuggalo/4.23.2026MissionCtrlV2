@@ -20,15 +20,6 @@ import json, os, sys, time, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# Cron runs this under /usr/bin/python3 (no pandas); the Robinhood loader needs pandas -> re-exec under the venv.
-_VENV = "/home/itsju/.venv/bin/python"
-try:
-    import pandas  # noqa: F401
-except ImportError:
-    if os.path.exists(_VENV) and os.environ.get("_AITL_REEXEC") != "1":
-        os.environ["_AITL_REEXEC"] = "1"
-        os.execv(_VENV, [_VENV] + sys.argv)
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 OUT = Path("/AIWorkWSL/web/missionctrl/data/ainvest-themes.json")
@@ -63,22 +54,45 @@ def _ret_from_closes(closes):
     return {"r3": r3, "r1": r1}
 
 
+def _rh_batch_closes(syms, batch=75):
+    """{sym: [(YYYY-MM-DD, close)] oldest->newest} from Robinhood's batch daily endpoint (marketdata/historicals/?symbols=,
+    interval=day, span=year, bounds=regular; read-only keeper token, never printed): one call per <=75 symbols, in sequence.
+    Interpolated rows dropped. Symbols Robinhood did not answer are absent."""
+    tok_file = Path.home() / ".openclaw" / "secrets" / "robinhood-brokerage-token.txt"
+    if not tok_file.exists():
+        return {}
+    tok, out = tok_file.read_text().strip(), {}
+    syms = sorted(syms)
+    for i in range(0, len(syms), batch):
+        url = ("https://api.robinhood.com/marketdata/historicals/?symbols=" + ",".join(syms[i:i + batch])
+               + "&interval=day&span=year&bounds=regular")
+        try:
+            req = urllib.request.Request(url, headers={"Authorization": "Bearer " + tok, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=25) as r:
+                results = json.load(r).get("results") or []
+        except Exception as e:  # noqa: BLE001
+            print(f"robinhood batch daily {type(e).__name__}")
+            continue
+        for res in results:
+            rows = [(h["begins_at"][:10], float(h["close_price"])) for h in (res or {}).get("historicals") or []
+                    if not h.get("interpolated")]
+            if rows and res.get("symbol"):
+                out[res["symbol"]] = rows
+    return out
+
+
 def rh_returns(syms, _fetch=None):
     """{sym: {'r3','r1'}} from Robinhood daily bars (completed sessions, last 3 calendar months) + {sym: source}.
     A ticker Robinhood cannot serve is simply absent (the caller falls back to Yahoo, labelled)."""
     try:
-        if _fetch is None:
-            from lib.daily_bars import fetch_daily as _fetch
-        rows, src = _fetch(list(syms), days=70, workers=1)
+        data = (_fetch or _rh_batch_closes)(list(syms))
     except Exception as e:  # noqa: BLE001
         print(f"robinhood daily bars unavailable: {type(e).__name__} - Yahoo fallback (not Robinhood)")
         return {}, {}
     cutoff = (datetime.now(timezone.utc) - timedelta(days=92)).strftime("%Y-%m-%d")
     out, srcs = {}, {}
-    for s, bs in rows.items():
-        if not str(src.get(s, "")).lower().startswith("robinhood"):
-            continue   # the loader answered from a non-Robinhood source: let Yahoo do it, labelled as such
-        closes = [b["c"] for b in bs if b["t"][:10] >= cutoff]
+    for s, rows in data.items():
+        closes = [c for d, c in rows if d >= cutoff]
         out[s], srcs[s] = _ret_from_closes(closes), "robinhood"
     return out, srcs
 

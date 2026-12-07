@@ -19,7 +19,7 @@ import argparse
 import json
 import sys
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -94,7 +94,8 @@ def moves_since_2pm() -> dict[str, float]:
         base = base if base is not None else bars[0][1]
         last = bars[-1][1]
         out[s] = (last / base - 1) * 100 if base else 0.0
-        _AS_OF[s] = bars[-1][0].strftime("%Y-%m-%dT%H:%M:%SZ")
+        # as_of = the END of the newest bar (bar start + its length): 5 min for Robinhood, 1 min for Yahoo
+        _AS_OF[s] = (bars[-1][0] + timedelta(minutes=5 if src == "robinhood" else 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         _SRC[s] = src
     return out
 

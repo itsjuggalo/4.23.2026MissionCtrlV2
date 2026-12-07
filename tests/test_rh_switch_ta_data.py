@@ -3,8 +3,10 @@ No network: the loader and yfinance are stubbed."""
 import sys, types
 from pathlib import Path
 from unittest import mock
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ta_engine import data as d  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
+from ta_engine import data as d  # noqa: E402  (pin() puts this worktree first)
 
 ROWS = [{"t": f"2026-12-0{i}T05:00:00Z", "o": 10.0 + i, "h": 11.0 + i, "l": 9.0 + i, "c": 10.5 + i, "v": 1000.0 * i} for i in range(1, 5)]
 

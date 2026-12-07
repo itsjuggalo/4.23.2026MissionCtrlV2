@@ -561,17 +561,28 @@ def greeks():
     return join(*lines)
 
 
-def _rh_close(sym):
+def _rh_close(sym, _now=None):
     """(price, day %, as_of ISO) for today's regular-session close of a stock/ETF from quote.v1 (Robinhood; change vs the
     prior regular close), or None when Robinhood did not answer / the print is not from today (RH switch 2026-12-07)."""
     try:
         import price_guard
         from datetime import datetime
         from zoneinfo import ZoneInfo
+        et = ZoneInfo("America/New_York")
+        # Rule 16: from the session close until 20:00 ET Robinhood's last trade is the pre-auction print, not the official
+        # close, so the close tape comes from Yahoo's daily close (labelled "not Robinhood") in that window (quantum_eod runs 16:08).
+        try:
+            import sys as _sys
+            _sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+            from pipeline.market_clock import clock as _mc
+            _n = _now or datetime.now(et)
+            if _mc.is_trading_day(_n.date()) and _mc.session_close(_n.date()) <= _n < _n.replace(hour=20, minute=0, second=0, microsecond=0):
+                return None
+        except Exception:
+            pass
         q = (price_guard.QC.get_canonical_quotes([sym]) or [None])[0] or {}
         if q.get("price") is None or (q.get("source") or {}).get("provider") != "robinhood" or not q.get("as_of"):
             return None
-        et = ZoneInfo("America/New_York")
         if datetime.fromisoformat(str(q["as_of"])).astimezone(et).date() != datetime.now(et).date():
             return None
         pct = (q.get("change") or {}).get("pct")

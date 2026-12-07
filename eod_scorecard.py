@@ -103,16 +103,32 @@ def _quote_v1(ticker: str, now: datetime | None = None):
         return None, None
 
 
+def _after_close_before_official(now: datetime | None = None) -> bool:
+    """True on a trading day from the session close until 20:00 ET. In that window Robinhood's last trade is the 15:59:59
+    pre-auction print, NOT the official close (DATA_SOURCES.md), so a close must not come from quote.v1 (Rule 16): it comes from
+    Yahoo's daily close, labelled "not Robinhood". Calendar-aware (early closes, holidays)."""
+    now = (now or datetime.now(ET)).astimezone(ET)
+    try:
+        sys.path.insert(0, "/AIWorkWSL/web/missionctrl")
+        from pipeline.market_clock import clock as mc
+        if not mc.is_trading_day(now.date()):
+            return False
+        return mc.session_close(now.date()) <= now < now.replace(hour=20, minute=0, second=0, microsecond=0)
+    except Exception:
+        return False
+
+
 def _last(ticker: str):
     """Today's price for grading. Chain (market-data §1/§3, sweep 2026-10-23 — Yahoo-only missed 33 rows in a week):
     quote.v1 (Robinhood → Yahoo) → yfinance 5m → yfinance 1d. The answering source lands in PX_SRC."""
-    px, src = _quote_v1(ticker)
+    after_close = _after_close_before_official()
+    px, src = (None, None) if after_close else _quote_v1(ticker)
     if px is not None:
         PX_SRC[ticker] = src
         return px
     try:
         import yfinance as yf
-        i = yf.Ticker(ticker).history(period="1d", interval="5m")
+        i = yf.Ticker(ticker).history(period="1d", interval="5m") if not after_close else []   # after 16:00: official daily close first
         if len(i):
             PX_SRC[ticker] = "Yahoo 5m (not Robinhood)"
             return float(i["Close"].iloc[-1])
@@ -192,26 +208,48 @@ BAR_SRC: dict[str, str] = {}   # symbol -> which source answered the 5m price ba
 _RH_TOKEN = Path.home() / ".openclaw" / "secrets" / "robinhood-brokerage-token.txt"   # keeper's read-only token
 
 
-def _rh_5m_today(symbol: str):
-    """Today's 5-minute bars incl. pre-market from Robinhood (marketdata/historicals, span=day, bounds=extended; read-only):
-    [{t: aware ET datetime, o, h, l, c}], or [] on any failure. PRICE only - Robinhood's intraday volume is lit-only, and
-    nothing here reads volume."""
+_RH5: dict[str, list] = {}   # per-run cache: symbol -> today's Robinhood 5m bars (one read per symbol, however many callers)
+
+
+def _parse_5m(rows) -> list:
+    return [{"t": datetime.fromisoformat(h["begins_at"].replace("Z", "+00:00")).astimezone(ET),
+             "o": float(h["open_price"]), "h": float(h["high_price"]), "l": float(h["low_price"]),
+             "c": float(h["close_price"])} for h in rows if not h.get("interpolated")]
+
+
+def _prefetch_5m(symbols, batch: int = 50) -> None:
+    """One Robinhood batch read (`?symbols=`, 5minute, span=day, bounds=extended) per <=50 symbols, filling the per-run cache
+    so the per-symbol readers below make no further calls. Failures leave the cache empty for those symbols."""
     import json as _json
     import re
     import urllib.request
-    if not re.match(r"^[A-Z][A-Z0-9.]{0,9}$", symbol.upper()) or not _RH_TOKEN.exists():
-        return []
-    try:
-        req = urllib.request.Request(
-            f"https://api.robinhood.com/marketdata/historicals/{symbol.upper()}/?interval=5minute&span=day&bounds=extended",
-            headers={"Authorization": "Bearer " + _RH_TOKEN.read_text().strip(), "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            rows = _json.load(r).get("historicals") or []
-        return [{"t": datetime.fromisoformat(h["begins_at"].replace("Z", "+00:00")).astimezone(ET),
-                 "o": float(h["open_price"]), "h": float(h["high_price"]), "l": float(h["low_price"]),
-                 "c": float(h["close_price"])} for h in rows if not h.get("interpolated")]
-    except Exception:
-        return []
+    syms = sorted({x.upper() for x in symbols if re.match(r"^[A-Z][A-Z0-9.]{0,9}$", x.upper())} - set(_RH5))
+    if not syms or not _RH_TOKEN.exists():
+        return
+    for i in range(0, len(syms), batch):
+        chunk = syms[i:i + batch]
+        try:
+            req = urllib.request.Request(
+                "https://api.robinhood.com/marketdata/historicals/?symbols=" + ",".join(chunk)
+                + "&interval=5minute&span=day&bounds=extended",
+                headers={"Authorization": "Bearer " + _RH_TOKEN.read_text().strip(), "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                results = _json.load(r).get("results") or []
+        except Exception:
+            continue
+        for res in results:
+            if (res or {}).get("symbol"):
+                _RH5[res["symbol"].upper()] = _parse_5m(res.get("historicals") or [])
+
+
+def _rh_5m_today(symbol: str):
+    """Today's 5-minute bars incl. pre-market from Robinhood (read-only; PRICE only - its intraday volume is lit-only and
+    nothing here reads volume): [{t: aware ET datetime, o, h, l, c}], or [] on any failure. Cached per run; callers with a
+    symbol list call _prefetch_5m first so this is one batch read."""
+    sym = symbol.upper()
+    if sym not in _RH5:
+        _prefetch_5m([sym])
+    return _RH5.get(sym, [])
 
 
 def _bars_5m_today(symbol: str):
@@ -305,6 +343,7 @@ def _grade_scanner_alerts():
         print(f"[eod-scorecard] signal_outcomes read err: {e}", flush=True)
         return []
     out, seen, spot_cache = [], set(), {}
+    _prefetch_5m([r[0] for r in rows if r[0] and r[0].upper() not in CRYPTO_SYMS])
     for symbol, direction, grade, trigger, sent_ts, px_send in rows:
         if not symbol or symbol in seen or not trigger:
             continue
@@ -355,6 +394,7 @@ def _grade_rebound_triggers():
         return []
     today = datetime.now(ET).strftime("%Y-%m-%d")
     out = []
+    _prefetch_5m([k.partition("|")[0] for k in (state.get("sketches") or {})])
     for key, sketch in sorted((state.get("sketches") or {}).items()):
         sym, _, trig_date = key.partition("|")
         if trig_date != today or not sym or not isinstance(sketch, dict):

@@ -2,9 +2,11 @@
 import sys
 from pathlib import Path
 from unittest import mock
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import market_shock as m  # noqa: E402
-import price_guard  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
+m = load("market_shock")
+price_guard = load("price_guard")
 
 
 class _YF:
@@ -30,3 +32,15 @@ def test_spy_yahoo_fallback_when_robinhood_fails():
             mock.patch.object(m, "yf", _YF):
         m.quote("SPY")
     assert _YF.called == 1
+
+
+def test_alert_names_source(monkeypatch):
+    posts = []
+    monkeypatch.setattr(m, "quote", lambda s: {"^VIX": (30.0, 12.0), "SPY": (700.0, -2.0)}[s])
+    m.SRC.clear(); m.SRC.update({"^VIX": "Robinhood", "SPY": "Yahoo, not Robinhood"})
+    monkeypatch.setattr(m.sd, "resolve_channel", lambda n: "c")
+    monkeypatch.setattr(m.sd, "post", lambda cid, msg: posts.append(msg))
+    monkeypatch.setattr(m, "STATE", m.Path("/nonexistent/x.json"))
+    monkeypatch.setattr(m, "save", lambda *a: None)
+    m.main()
+    assert "Robinhood)" in posts[0] and "Yahoo, not Robinhood)" in posts[0]

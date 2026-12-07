@@ -2,21 +2,25 @@
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import ainvest_themes_local as m  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _rh_load import load, pin  # noqa: E402
+pin()
+m = load("ainvest_themes_local")
 
 
-def _bars(n=64, start=100.0, step=1.0):
+def _rows(n=64, start=100.0, step=1.0):
     today = datetime.now(timezone.utc)
-    return [{"t": (today - timedelta(days=n - i)).strftime("%Y-%m-%dT05:00:00Z"), "o": 1, "h": 1, "l": 1,
-             "c": start + step * i, "v": 1} for i in range(n)]
+    return [((today - timedelta(days=n - i)).strftime("%Y-%m-%d"), start + step * i) for i in range(n)]
 
 
-def test_rh_returns_uses_rh_and_skips_non_rh():
-    fake = lambda syms, days, workers=1: ({"AAA": _bars(), "BBB": _bars()}, {"AAA": "robinhood(marketdata/historicals)", "BBB": "yfinance"})
+def test_rh_returns_batch_reader_and_missing():
+    calls = []
+    def fake(syms):
+        calls.append(list(syms))
+        return {"AAA": _rows()}          # BBB not answered by Robinhood
     rets, src = m.rh_returns(["AAA", "BBB"], _fetch=fake)
-    assert "AAA" in rets and src["AAA"] == "robinhood"
-    assert "BBB" not in rets            # a non-Robinhood loader answer falls through to the labelled Yahoo path
+    assert len(calls) == 1 and calls[0] == ["AAA", "BBB"]      # ONE batched read, not one per symbol
+    assert src == {"AAA": "robinhood"} and "BBB" not in rets
     assert rets["AAA"]["r3"] > 0 and rets["AAA"]["r1"] is not None
 
 
