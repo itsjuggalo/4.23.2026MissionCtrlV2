@@ -68,7 +68,15 @@ def money(x: float | None) -> str:
     if x is None:
         return "n/a"
     a = abs(x)
-    v = f"${a / 1e9:.2f}B" if a >= 1e9 else f"${a / 1e6:.2f}M" if a >= 1e6 else f"${a / 1e3:.0f}K" if a >= 1e3 else f"${a:.0f}"
+    # the unit is picked after rounding, so $999,600 is $1.00M, not "$1000K" (seen on the 12-07 SOXL /flow card)
+    if round(a / 1e6, 2) >= 1000:
+        v = f"${a / 1e9:.2f}B"
+    elif round(a / 1e3) >= 1000:
+        v = f"${a / 1e6:.2f}M"
+    elif round(a) >= 1000:
+        v = f"${a / 1e3:.0f}K"
+    else:
+        v = f"${a:.0f}"
     return ("-" if x < 0 else "") + v
 
 

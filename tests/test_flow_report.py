@@ -263,3 +263,10 @@ def test_price_line_leaves_out_a_stale_or_missing_extended_trade():
               {"last": 40.0, "last_at": reg, "ext_last": None, "ext_at": None}):
         assert R.price_line("SOXL", q) == "Price: SOXL regular-session last $40.00 at 12/07 10:30 ET (Robinhood quote)"
     assert "trade time not given" in R.price_line("SOXL", {"last": 40.0})
+
+
+def test_money_picks_the_unit_after_rounding():
+    from lib.flow_report import money
+    assert money(999_600) == "$1.00M" and money(999_400) == "$999K" and money(-999_600) == "-$1.00M"
+    assert money(999.6) == "$1K" and money(999.4) == "$999" and money(999_996_000) == "$1.00B"
+    assert money(1_500_000) == "$1.50M" and money(44_000) == "$44K" and money(0) == "$0"
