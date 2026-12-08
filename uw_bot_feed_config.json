@@ -33,5 +33,35 @@
     ],
     "window_cwd": "/AIWorkWSL/web/missionctrl",
     "window_timeout_s": 240
+  },
+  "extras": {
+    "why": "Mike 2026-12-07 22:5x ET: add the top 4 UW chart commands (one trial 12-07 22:01 ET, all answered; no tested edge). Sent by the 19:52 ET run (--only extra), before the 20:00 run.",
+    "commands": [
+      {
+        "name": "netflow",
+        "options": {
+          "type": "put & call premium"
+        }
+      },
+      {
+        "name": "options_activity",
+        "options": {
+          "limit": "15"
+        }
+      },
+      {
+        "name": "flow_expiry",
+        "options": {
+          "limit": "15"
+        }
+      },
+      {
+        "name": "cumulative_volume",
+        "options": {
+          "number_of_expiries": "5",
+          "result_priority": "highest volume expiries"
+        }
+      }
+    ]
   }
 }
