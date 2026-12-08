@@ -17,6 +17,12 @@ HTTP error, rate-limit or captcha. Display-only: nothing here feeds a signal, le
   uw_bot_feed.py --holdings           # this run also covers every stock SOXL holds
   uw_bot_feed.py --tickers SOXL,NVDA  # one-off list
   uw_bot_feed.py --refresh-holdings   # re-pull SOXL holdings from Direxion, then exit
+  uw_bot_feed.py --only extra         # the UW chart commands in config "extras" (19:52 ET run), nothing else
+
+UW charts (Mike 2026-12-07 22:5x ET, "add top 4"): /netflow, /options_activity, /flow_expiry and /cumulative_volume
+for each configured ticker (not holdings), in their own run before the 20:00 one so the 20:10 ET review has them.
+Option values are given by the choice NAME the Discord client shows and resolved live to the bot's value; a chart
+command the bot no longer offers is skipped with a loud line, the others still go.
 
 House /flow (Mike 2026-12-06): after a ticker's UW cards the run also sends Synth Control's `/flow ticker:<T>`
 (FlowGreeks + Firebase relay prints from flow.db), so each SOXL run is 5 slash commands. `--set earnings` covers
@@ -237,47 +243,72 @@ def earnings_names(cfg: dict, run=None) -> tuple[list[dict], str]:
     return names, note
 
 
-def build_jobs(cfg: dict, tickers: list[str], premiums: list[str], house: bool) -> list[dict]:
-    """Per ticker: one UW card per premium choice, then the house /flow. Order matters: SOXL's cards go first."""
+def build_jobs(cfg: dict, tickers: list[str], premiums: list[str], house: bool, extras: bool = False) -> list[dict]:
+    """Per ticker: one UW card per premium choice, then the house /flow, then (extras) the UW chart commands for the
+    configured tickers only. Order matters: SOXL's cards go first."""
     jobs = []
     for t in tickers:
         jobs += [{"ticker": t, "kind": "uw", "premium": p} for p in premiums]
         if house:
             jobs.append({"ticker": t, "kind": "house", "premium": "-"})
+        if extras and t in cfg.get("tickers", []):
+            jobs += [{"ticker": t, "kind": "extra", "premium": "-", "name": e["name"], "options": e.get("options") or {}}
+                     for e in (cfg.get("extras") or {}).get("commands") or []]
     return jobs
+
+
+def build_extra_payload(cfg: dict, cmd: dict, ticker: str, chosen: dict, session_id: str, nonce: str) -> dict:
+    """A UW chart command: ticker + each configured option, a choice given by the name the client shows."""
+    opts = [{"type": option(cmd, "ticker")["type"], "name": "ticker", "value": ticker}]
+    for name, want in chosen.items():
+        o = option(cmd, name)
+        if o.get("choices"):
+            hit = [c["value"] for c in o["choices"] if c["name"] == want or c["value"] == want]
+            if not hit:
+                raise Stop(f"'{want}' is not a choice of /{cmd['name']} {name} any more")
+            want = hit[0]
+        opts.append({"type": o["type"], "name": name, "value": want})
+    return {"type": 2, "application_id": cfg["uw_app_id"], "guild_id": cfg["guild_id"],
+            "channel_id": cfg["channel_id"], "session_id": session_id, "nonce": nonce,
+            "analytics_location": "slash_ui",
+            "data": {"version": cmd["version"], "id": cmd["id"], "name": cmd["name"], "type": 1,
+                     **({"guild_id": cmd["guild_id"]} if cmd.get("guild_id") else {}),
+                     "options": opts, "application_command": cmd, "attachments": []}}
 
 
 def snowflake_now() -> int:
     return (int(time.time() * 1000) - DISCORD_EPOCH_MS) << 22
 
 
-def match_reply(cfg: dict, m: dict, after_id: int, ticker: str, me_id: str, kind: str = "uw") -> dict | None:
+def match_reply(cfg: dict, m: dict, after_id: int, ticker: str, me_id: str, kind: str = "uw",
+                name: str | None = None) -> dict | None:
     """The bot's finished answer to OUR command, or None (someone else's, another ticker's, or still thinking)."""
-    app_id = cfg["uw_app_id"] if kind == "uw" else cfg["house"]["app_id"]
-    name = cfg["command"] if kind == "uw" else cfg["house"]["command"]
+    app_id = cfg["house"]["app_id"] if kind == "house" else cfg["uw_app_id"]
+    name = name or (cfg["house"]["command"] if kind == "house" else cfg["command"])
     if int(m["id"]) <= after_id or m.get("author", {}).get("id") != app_id:
         return None
-    inter = m.get("interaction") or {}
-    if inter.get("name") != name or (inter.get("user") or {}).get("id") != me_id:
+    inter = m.get("interaction") or m.get("interaction_metadata") or {}
+    if (inter.get("name") or "").split(" ")[0] != name or (inter.get("user") or {}).get("id") != me_id:
         return None
     emb = (m.get("embeds") or [{}])[0]
     att = m.get("attachments") or []
     title = emb.get("title") or (m.get("content") or "")[:120] or (att[0].get("filename", "") if att else "")
     if not title:                                      # still "thinking…"
         return None
-    if kind == "uw" and emb and not title.upper().startswith(ticker.upper()):
+    if kind != "house" and emb and not title.upper().startswith(ticker.upper()):
         return None                                    # a card for another ticker
     return {"message_id": m["id"], "title": title.replace("\n", " ")[:120],
             "has_image": bool(emb.get("image") or att)}
 
 
-def wait_for_card(cfg: dict, tok: str, after_id: int, ticker: str, me_id: str, kind: str = "uw") -> dict | None:
+def wait_for_card(cfg: dict, tok: str, after_id: int, ticker: str, me_id: str, kind: str = "uw",
+                  name: str | None = None) -> dict | None:
     """Poll the channel for the bot's answer to OUR command. None = no reply within reply_timeout_s."""
     deadline = time.time() + cfg["reply_timeout_s"]
     while time.time() < deadline:
         time.sleep(4)
         for m in _call("GET", f"/channels/{cfg['channel_id']}/messages?limit=10", tok).json():
-            hit = match_reply(cfg, m, after_id, ticker, me_id, kind)
+            hit = match_reply(cfg, m, after_id, ticker, me_id, kind, name)
             if hit:
                 return hit
     return None
@@ -303,13 +334,17 @@ def plan_text(cfg: dict, jobs: list[dict], premiums: list[str], note: str) -> st
     n = len(jobs)
     tickers = list(dict.fromkeys(j["ticker"] for j in jobs))
     house = sum(j["kind"] == "house" for j in jobs)
+    extra = [j["name"] for j in jobs if j["kind"] == "extra"]
     mins = (n - 1) * cfg["spacing_s"] / 60 if n else 0
-    return (f"PLAN: {n} command(s) for {len(tickers)} ticker(s) ({n - house} UW card(s) + {house} house /flow), "
+    return (f"PLAN: {n} command(s) for {len(tickers)} ticker(s) ({n - house - len(extra)} UW card(s) + {house} house /flow"
+            + (f" + {len(extra)} UW chart(s): /" + ", /".join(dict.fromkeys(extra)) if extra else "") + "), "
             f"{cfg['spacing_s']} s apart, about {mins:.0f} min in total\n"
-            f"  UW      : /{cfg['command']} <ticker> <premium> {cfg['side_filter']}"
-            f"{' limit ' + str(cfg['limit']) if cfg.get('limit') else ''}  premiums: {', '.join(premiums)}\n"
-            f"  house   : /{cfg['house']['command']} {cfg['house']['ticker_option']}:<ticker> (Synth Control, flow.db)\n"
-            f"  tickers : {', '.join(tickers) or 'none'}  ({note})\n"
+            + (f"  UW      : /{cfg['command']} <ticker> <premium> {cfg['side_filter']}"
+               f"{' limit ' + str(cfg['limit']) if cfg.get('limit') else ''}  premiums: {', '.join(premiums)}\n"
+               if n - house - len(extra) else "")
+            + (f"  house   : /{cfg['house']['command']} {cfg['house']['ticker_option']}:<ticker> (Synth Control, flow.db)\n"
+               if house else "")
+            + f"  tickers : {', '.join(tickers) or 'none'}  ({note})\n"
             f"  channel : {cfg['channel_id']}")
 
 
@@ -325,7 +360,14 @@ def run(args) -> int:
     tok = _token()
     index = command_index(cfg, tok)
     cmd = find_command(cfg, tok, index)
-    house_on = bool(cfg.get("house", {}).get("enabled")) and args.only != "uw"
+    house_on = bool(cfg.get("house", {}).get("enabled")) and args.only in (None, "house")
+    extra_cmds = {}
+    if args.only == "extra":
+        for e in (cfg.get("extras") or {}).get("commands") or []:
+            try:
+                extra_cmds[e["name"]] = find_command(cfg, tok, index, cfg["uw_app_id"], e["name"])
+            except Stop as ex:            # one chart the bot dropped does not stop the others
+                say(f"SKIPPED /{e['name']}: {ex}", err=True)
     house_cmd = find_command(cfg, tok, index, cfg["house"]["app_id"], cfg["house"]["command"]) if house_on else None
     premiums = premium_choices(cmd)
     if args.set == "earnings" and not args.tickers:
@@ -338,7 +380,8 @@ def run(args) -> int:
         premiums = wanted
     else:
         tickers, note = ticker_list(cfg, args.tickers, args.holdings)
-    jobs = [j for j in build_jobs(cfg, tickers, premiums, house_on) if args.only in (None, j["kind"])]
+    jobs = [j for j in build_jobs(cfg, tickers, premiums, house_on, args.only == "extra")
+            if args.only in (None, j["kind"]) and (j["kind"] != "extra" or j["name"] in extra_cmds)]
     jobs = jobs[: args.max or None]
     say(plan_text(cfg, jobs, premiums, note))
     if not jobs:
@@ -348,6 +391,8 @@ def run(args) -> int:
     def payload(job: dict, session: str, nonce: str) -> dict:
         if job["kind"] == "house":
             return build_house_payload(cfg, house_cmd, job["ticker"], session, nonce)
+        if job["kind"] == "extra":
+            return build_extra_payload(cfg, extra_cmds[job["name"]], job["ticker"], job["options"], session, nonce)
         return build_payload(cfg, cmd, job["ticker"], job["premium"], session, nonce)
 
     if args.dry_run:
@@ -372,12 +417,13 @@ def run(args) -> int:
         ticker, premium, kind = job["ticker"], job["premium"], job["kind"]
         t0 = time.time()
         row = {"run": run_id, "set": args.set, "n": i + 1, "of": len(jobs), "ticker": ticker, "premium": premium,
-               "command": cfg["command"] if kind == "uw" else "house:" + cfg["house"]["command"],
+               "command": (cfg["command"] if kind == "uw" else "uw:" + job["name"] if kind == "extra"
+                           else "house:" + cfg["house"]["command"]),
                "side_filter": cfg["side_filter"] if kind == "uw" else None, "sent_at": stamp()}
         try:
             after = snowflake_now()
             _call("POST", "/interactions", tok, data=json.dumps(payload(job, session_id, str(after))))
-            card = wait_for_card(cfg, tok, after, ticker, me_id, kind)
+            card = wait_for_card(cfg, tok, after, ticker, me_id, kind, job.get("name"))
         except Stop as e:
             row.update(status="STOPPED", error=str(e))
             log_row(row)
@@ -387,11 +433,12 @@ def run(args) -> int:
         if card:
             sent, streak = sent + 1, 0
             row.update(status="ok", **card)
-            say(f"{i + 1}/{len(jobs)} ok   {ticker:5} {premium:7} -> {card['title']}")
+            say(f"{i + 1}/{len(jobs)} ok   {ticker:5} {('/' + job['name']) if kind == 'extra' else premium:7} -> {card['title']}")
         else:
             missed, streak = missed + 1, streak + 1
             row.update(status="no_reply")
-            say(f"{i + 1}/{len(jobs)} NO CARD within {cfg['reply_timeout_s']} s: {ticker} {premium}", err=True)
+            say(f"{i + 1}/{len(jobs)} NO CARD within {cfg['reply_timeout_s']} s: {ticker} "
+                f"{('/' + job['name']) if kind == 'extra' else premium}", err=True)
         log_row(row)
         if streak >= cfg["max_consecutive_no_reply"]:
             say(f"STOPPED: {streak} commands in a row got no reply. "
@@ -410,7 +457,8 @@ def main() -> int:
     ap.add_argument("--holdings", action="store_true", help="also send every stock SOXL holds (this run only)")
     ap.add_argument("--set", choices=("soxl", "earnings"), default="soxl",
                     help="soxl = the configured tickers (default); earnings = SOXL holdings inside the earnings window")
-    ap.add_argument("--only", choices=("uw", "house"), help="send only the UW cards or only the house /flow")
+    ap.add_argument("--only", choices=("uw", "house", "extra"),
+                    help="send only the UW cards, only the house /flow, or only the UW chart commands (config extras)")
     ap.add_argument("--max", type=int, default=0, help="send at most N commands")
     ap.add_argument("--any-day", action="store_true", help="run even when the market is closed today")
     ap.add_argument("--refresh-holdings", action="store_true", help="re-pull SOXL holdings, then exit")
