@@ -4,9 +4,13 @@ sneak up on 2026-06-16). READ-ONLY: pulls scheduled macro catalysts + earnings o
 held names and pushes a heads-up to Telegram. Never trades, never gates anything.
 
 Reliable floor (no API needed): embedded 2026 FOMC decision days + computed monthly
-NFP (first Friday). Layered on top, best-effort: Finnhub economic calendar (CPI/PCE/
-etc.) and Finnhub earnings filtered to held tickers. Degrades gracefully if Finnhub's
-free tier 403s the economic endpoint — the FOMC/NFP floor still fires.
+NFP (first Friday). CPI, PPI, the jobs report and PCE come from MissionCtrl's official
+release-date chain (pipeline/intel/macro_dates.py: BLS schedule, BEA schedule, FRED
+release calendar), each shown with its time and source; a date no source can give is
+named in the message with every source tried, never guessed (2026-12-09: Finnhub's
+free tier blocks its economic calendar, so CPI and PPI were silently missing).
+Layered on top, best-effort: Finnhub economic calendar and Finnhub earnings filtered
+to held tickers.
 
   macro_calendar_alert.py                 # print digest (no send) — default
   macro_calendar_alert.py --send          # push to trading_command Telegram bot
@@ -81,6 +85,49 @@ def embedded_macro(start: date, end: date) -> list[dict]:
                         "impact": "high", "tag": "📊 Jobs"})
         m = (m.replace(day=28) + timedelta(days=7)).replace(day=1)
     return out
+
+
+MC_REPO = Path("/AIWorkWSL/web/missionctrl")
+OFFICIAL_KINDS = {"cpi": "📈 CPI", "ppi": "📈 PPI", "jobs": "📊 Jobs", "pce": "📈 PCE"}   # FOMC stays with FOMC_2026
+
+
+def _official_get() -> dict:
+    """MissionCtrl's release-date chain (official free sources; one headless-Chrome read of the BLS pages a day)."""
+    if str(MC_REPO) not in sys.path:
+        sys.path.insert(0, str(MC_REPO))
+    from pipeline.intel import macro_dates
+    return macro_dates.get()
+
+
+def official_macro(start: date, end: date, get=None) -> tuple[list[dict], list[str], set[str]]:
+    """(events inside [start, end], missing-data lines, kinds whose source answered) for CPI, PPI, jobs and PCE.
+    A kind whose every source failed gives one line naming the sources tried; nothing is guessed."""
+    try:
+        doc = (get or _official_get)()
+    except Exception as ex:  # noqa: BLE001 — reported in the message, never silent
+        why = f"CPI, PPI, jobs report and PCE dates UNAVAILABLE: the MissionCtrl release-date lookup failed ({type(ex).__name__})"
+        return [], [why], set()
+    events, missing, answered = [], [], set()
+    kinds = doc.get("kinds") or {}
+    for kind in OFFICIAL_KINDS:
+        k = kinds.get(kind) or {"status": "UNAVAILABLE", "tried": []}
+        name = k.get("name") or kind.upper()
+        if k.get("status") == "UNAVAILABLE":
+            tried = "; ".join(f"{t.get('source')} ({t.get('error') or 'no date'})" for t in k.get("tried") or [])
+            missing.append(f"{name} date UNAVAILABLE. Tried: {tried or 'no source ran'}")
+            continue
+        answered.add(kind)
+    for e in doc.get("events") or []:
+        if e.get("kind") not in answered:
+            continue
+        d = date.fromisoformat(e["date"])
+        if not start <= d <= end:
+            continue
+        when = f" {e['time']}" if e.get("time") else ""
+        src = e.get("source_short") or e.get("source") or "source not named"
+        events.append({"date": d, "event": f"{e['name']}{when} ({src})", "impact": "high",
+                       "tag": OFFICIAL_KINDS[e["kind"]]})
+    return events, missing, answered
 
 
 _FEED = {"econ_raw": None}   # raw Finnhub econ rows seen (None = call failed/blocked)
@@ -158,6 +205,10 @@ def build(days: int):
     end = today + timedelta(days=days)
     key = finnhub_key()
     events = embedded_macro(today, end)
+    official, missing, answered = official_macro(today, end)
+    if "jobs" in answered:      # the BLS date replaces the first-Friday guess (wrong when that Friday is a holiday)
+        events = [e for e in events if e["tag"] != "📊 Jobs"]
+    events += official
     if key:
         events += finnhub_econ(key, today, end)
         events += finnhub_earnings(key, today, end, held_tickers())
@@ -169,10 +220,10 @@ def build(days: int):
             continue
         seen.add(k)
         uniq.append(e)
-    return today, uniq
+    return today, uniq, missing
 
 
-def render(today: date, events: list[dict], t1: bool) -> tuple[str, bool]:
+def render(today: date, events: list[dict], t1: bool, missing: list[str] | tuple = ()) -> tuple[str, bool]:
     tom = today + timedelta(days=1)
     t0 = [e for e in events if e["date"] == today]
     t_next = [e for e in events if e["date"] == tom]
@@ -196,6 +247,8 @@ def render(today: date, events: list[dict], t1: bool) -> tuple[str, bool]:
         else:
             L += ["", "Calendar feed returned nothing — UNAVAILABLE (embedded FOMC/NFP only). "
                       "Verify CPI/PPI/jobless dates manually."]
+    if missing:
+        L += [""] + [f"⚠️ {x}" for x in missing]
     L += ["", "<i>Heads-up only.</i>"]   # R32 (eval 10-23): the old footer told Mike to size down; no size advice
     return "\n".join(L), high_soon
 
@@ -206,8 +259,8 @@ def main():
     ap.add_argument("--send", action="store_true")
     ap.add_argument("--t1", action="store_true", help="evening T-1 mode (emphasise tomorrow)")
     a = ap.parse_args()
-    today, events = build(a.days)
-    msg, high = render(today, events, a.t1)
+    today, events, missing = build(a.days)
+    msg, high = render(today, events, a.t1, missing)
     if not a.send:
         print(msg.replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", ""))
         print(f"\n[dry-run] would send={'LOUD' if high else 'quiet'} · {len(events)} events", flush=True)
