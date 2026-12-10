@@ -39,8 +39,11 @@ def test_resume_when_nothing_set_is_harmless(tmp_path):
     assert "no crisis flag" in out
 
 
-def test_texts_do_not_claim_buys_are_blocked():
+def test_texts_are_truthful():
+    """Corrected 2026-12-10 05:1x ET: the RESUME reply handler still runs (option-scraper telegram_dm_responder.py,
+    cron every minute) and BEST-3 reads the flag (research picks only, no paper entries). Decipher does not."""
     src = SRC.read_text(encoding="utf-8")
-    for stale in ("decipher refuses new buys", "New buys HALTED", "when you want trading back on",
-                  "reply <b>RESUME</b>", "dm_responder clears"):
+    for stale in ("decipher refuses new buys", "New buys HALTED", "reply handler is gone", "replaces the gone",
+                  "ask Claude to run the shock-guard resume"):
         assert stale not in src, stale
+    assert "reply <b>RESUME</b>" in src and "BEST-3" in src
