@@ -1,0 +1,141 @@
+{
+ "fetched_et": "2026-12-09 22:05:44",
+ "body": {
+  "data": {
+   "data": [
+    {
+     "shares_held": 29612,
+     "price": 364,
+     "reporting_gap": "1 Days",
+     "name": "Taneja Vaibhav",
+     "shares_chg_percent": -0.089126,
+     "trade_type": "sell",
+     "shares_chg": -2897,
+     "filing_date": "2026-12-08",
+     "id": 8149316,
+     "position": "Chief Financial Officer",
+     "trade_date": "2026-12-07"
+    },
+    {
+     "shares_held": 25972,
+     "price": 360,
+     "reporting_gap": "1 Days",
+     "name": "Taneja Vaibhav",
+     "shares_chg_percent": -0.09118,
+     "trade_type": "sell",
+     "shares_chg": -2605,
+     "filing_date": "2026-09-09",
+     "id": 8079840,
+     "position": "Chief Financial Officer",
+     "trade_date": "2026-09-08"
+    },
+    {
+     "shares_held": 22039,
+     "price": 402,
+     "reporting_gap": "1 Days",
+     "name": "Taneja Vaibhav",
+     "shares_chg_percent": -0.105723,
+     "trade_type": "sell",
+     "shares_chg": -2605,
+     "filing_date": "2026-06-09",
+     "id": 7999638,
+     "position": "Chief Financial Officer",
+     "trade_date": "2026-06-08"
+    },
+    {
+     "shares_held": 18106,
+     "price": 450,
+     "reporting_gap": "2 Days",
+     "name": "Taneja Vaibhav",
+     "shares_chg_percent": -0.142136,
+     "trade_type": "sell",
+     "shares_chg": -3000,
+     "filing_date": "2026-05-15",
+     "id": 7967669,
+     "position": "Chief Financial Officer",
+     "trade_date": "2026-05-13"
+    },
+    {
+     "shares_held": 48399,
+     "price": 384,
+     "reporting_gap": "4 Days",
+     "name": "Wilson-Thompson Kathleen",
+     "shares_chg_percent": -0.009009,
+     "trade_type": "sell",
+     "shares_chg": -440,
+     "filing_date": "2026-05-04",
+     "id": 7951763,
+     "position": null,
+     "trade_date": "2026-04-30"
+    },
+    {
+     "shares_held": 48839,
+     "price": 383,
+     "reporting_gap": "4 Days",
+     "name": "Wilson-Thompson Kathleen",
+     "shares_chg_percent": -0.024761,
+     "trade_type": "sell",
+     "shares_chg": -1240,
+     "filing_date": "2026-05-04",
+     "id": 7951762,
+     "position": null,
+     "trade_date": "2026-04-30"
+    },
+    {
+     "shares_held": 50079,
+     "price": 382,
+     "reporting_gap": "4 Days",
+     "name": "Wilson-Thompson Kathleen",
+     "shares_chg_percent": -0.013397,
+     "trade_type": "sell",
+     "shares_chg": -680,
+     "filing_date": "2026-05-04",
+     "id": 7951761,
+     "position": null,
+     "trade_date": "2026-04-30"
+    },
+    {
+     "shares_held": 50759,
+     "price": 381,
+     "reporting_gap": "4 Days",
+     "name": "Wilson-Thompson Kathleen",
+     "shares_chg_percent": -0.119608,
+     "trade_type": "sell",
+     "shares_chg": -6896,
+     "filing_date": "2026-05-04",
+     "id": 7951760,
+     "position": null,
+     "trade_date": "2026-04-30"
+    },
+    {
+     "shares_held": 57655,
+     "price": 380,
+     "reporting_gap": "4 Days",
+     "name": "Wilson-Thompson Kathleen",
+     "shares_chg_percent": -0.02954,
+     "trade_type": "sell",
+     "shares_chg": -1755,
+     "filing_date": "2026-05-04",
+     "id": 7951759,
+     "position": null,
+     "trade_date": "2026-04-30"
+    },
+    {
+     "shares_held": 59410,
+     "price": 379,
+     "reporting_gap": "4 Days",
+     "name": "Wilson-Thompson Kathleen",
+     "shares_chg_percent": -0.028772,
+     "trade_type": "sell",
+     "shares_chg": -1760,
+     "filing_date": "2026-05-04",
+     "id": 7951758,
+     "position": null,
+     "trade_date": "2026-04-30"
+    }
+   ]
+  },
+  "status_code": 0,
+  "status_msg": "success"
+ }
+}

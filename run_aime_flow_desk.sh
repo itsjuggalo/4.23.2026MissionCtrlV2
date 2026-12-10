@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # run_aime_flow_desk.sh — cron wrapper for the AIME Flow Desk.
-#   --digest : 30-min AIME flow read  (cron: :00/:30 market hours)
+#   --digest : 30-min AInvest flow read  (cron: :00/:30 market hours)
 #   --t0     : instant T0/T1 reaction (cron: every 5 min market hours)
-# AIME uses the ainvest cookie (not the Anthropic API); ANTHROPIC_API_KEY unset for safety.
+# AInvest Data API key (no cookie, no AIME chat; DECISIONS R57). 9 calls paced at 3/min = about 3 min, so the timeout is 300 s.
 set -uo pipefail
 
 MODE="${1:---digest}"
@@ -17,7 +17,7 @@ flock -n 9 || { echo "[$(date -Is)] skip ${MODE}: still running" >>"$LOG"; exit 
 
 unset ANTHROPIC_API_KEY
 echo "[$(date -Is)] aime_flow_desk ${MODE} start" >>"$LOG"
-timeout 150 /usr/bin/python3 "$SCRIPT" "$MODE" --post >>"$LOG" 2>&1
+timeout 300 /usr/bin/python3 "$SCRIPT" "$MODE" --post >>"$LOG" 2>&1
 RC=$?
 echo "[$(date -Is)] aime_flow_desk ${MODE} exit=$RC" >>"$LOG"
 exit "$RC"   # fail loud (script-standard #10, 2026-10-23): was always 0 (the echo's status), so hb-run never went red
