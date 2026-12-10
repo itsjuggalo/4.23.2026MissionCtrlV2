@@ -132,6 +132,16 @@ def _official_close(symbol: str, session) -> float | None:
     return None
 
 
+def _finite(x):
+    """A price only if it is a real number: Yahoo returns NaN closes for halted/empty rows, and a NaN price
+    printed as "nan%" in the card (leftover 86, /eod NaN). None = no price."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+
 def _last(ticker: str):
     """Today's price for grading. Chain (market-data §1/§3, sweep 2026-10-23 — Yahoo-only missed 33 rows in a week):
     quote.v1 (Robinhood → Yahoo) → yfinance 5m → yfinance 1d. The answering source lands in PX_SRC."""
@@ -149,12 +159,16 @@ def _last(ticker: str):
         import yfinance as yf
         i = yf.Ticker(ticker).history(period="1d", interval="5m") if not after_close else []   # after 16:00: official daily close first
         if len(i):
-            PX_SRC[ticker] = "Yahoo 5m (not Robinhood)"
-            return float(i["Close"].iloc[-1])
+            v = _finite(i["Close"].iloc[-1])
+            if v is not None:
+                PX_SRC[ticker] = "Yahoo 5m (not Robinhood)"
+                return v
         h = yf.Ticker(ticker).history(period="1d")
         if len(h):
-            PX_SRC[ticker] = "Yahoo daily (not Robinhood)"
-            return float(h["Close"].iloc[-1])
+            v = _finite(h["Close"].iloc[-1])
+            if v is not None:
+                PX_SRC[ticker] = "Yahoo daily (not Robinhood)"
+                return v
         return None
     except Exception:
         return None
