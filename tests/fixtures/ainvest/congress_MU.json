@@ -1,0 +1,121 @@
+{
+ "fetched_et": "2026-12-09 22:04:20",
+ "body": {
+  "data": {
+   "data": [
+    {
+     "id": "H003087722202610010001",
+     "size": "$1K-$15K",
+     "reporting_gap": "31 Days",
+     "name": "John J. McGuire",
+     "trade_type": "buy",
+     "filing_date": "2026-11-01",
+     "state": "VA",
+     "trade_date": "2026-10-01",
+     "party": "Republican"
+    },
+    {
+     "id": "H003087722202609250001",
+     "size": "$1K-$15K",
+     "reporting_gap": "37 Days",
+     "name": "John J. McGuire",
+     "trade_type": "buy",
+     "filing_date": "2026-11-01",
+     "state": "VA",
+     "trade_date": "2026-09-25",
+     "party": "Republican"
+    },
+    {
+     "id": "H003087722202609240002",
+     "size": "$1K-$15K",
+     "reporting_gap": "38 Days",
+     "name": "John J. McGuire",
+     "trade_type": "buy",
+     "filing_date": "2026-11-01",
+     "state": "VA",
+     "trade_date": "2026-09-24",
+     "party": "Republican"
+    },
+    {
+     "id": "H002474722202607100009",
+     "size": "$1K-$15K",
+     "reporting_gap": "7 Days",
+     "name": "Daniel Milton Newhouse",
+     "trade_type": "buy",
+     "filing_date": "2026-07-17",
+     "state": "WA",
+     "trade_date": "2026-07-10",
+     "party": "Republican"
+    },
+    {
+     "id": "H002471862202607020008",
+     "size": "$1K-$15K",
+     "reporting_gap": "144 Days",
+     "name": "Harriet Hageman",
+     "trade_type": "buy",
+     "filing_date": "2026-11-23",
+     "state": "WY",
+     "trade_date": "2026-07-02",
+     "party": "Republican"
+    },
+    {
+     "id": "H002482591202606250010",
+     "size": "$1K-$15K",
+     "reporting_gap": "13 Days",
+     "name": "Sheldon Whitehouse",
+     "trade_type": "sell",
+     "filing_date": "2026-07-08",
+     "state": "RI",
+     "trade_date": "2026-06-25",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002482591202606250009",
+     "size": "$1K-$15K",
+     "reporting_gap": "13 Days",
+     "name": "Sheldon Whitehouse",
+     "trade_type": "sell",
+     "filing_date": "2026-07-08",
+     "state": "RI",
+     "trade_date": "2026-06-25",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002482591202606250008",
+     "size": "$1K-$15K",
+     "reporting_gap": "13 Days",
+     "name": "Sheldon Whitehouse",
+     "trade_type": "sell",
+     "filing_date": "2026-07-08",
+     "state": "RI",
+     "trade_date": "2026-06-25",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002482591202606250011",
+     "size": "$1K-$15K",
+     "reporting_gap": "13 Days",
+     "name": "Sheldon Whitehouse",
+     "trade_type": "sell",
+     "filing_date": "2026-07-08",
+     "state": "RI",
+     "trade_date": "2026-06-25",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002482591202606250012",
+     "size": "$1K-$15K",
+     "reporting_gap": "13 Days",
+     "name": "Sheldon Whitehouse",
+     "trade_type": "buy",
+     "filing_date": "2026-07-08",
+     "state": "RI",
+     "trade_date": "2026-06-25",
+     "party": "Democrat"
+    }
+   ]
+  },
+  "status_code": 0,
+  "status_msg": "success"
+ }
+}

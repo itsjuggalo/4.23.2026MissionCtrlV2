@@ -1,0 +1,22 @@
+{
+ "fetched_et": "2026-12-09 22:03:38",
+ "body": {
+  "data": {
+   "analysts_ratings": {
+    "count": 55,
+    "buy": 52,
+    "hold": 3,
+    "sell": 0,
+    "average_rating": "Buy"
+   },
+   "target_price": {
+    "count": 15,
+    "high": 3000.0,
+    "average": 1495.33333333,
+    "low": 760.0
+   }
+  },
+  "status_code": 0,
+  "status_msg": "success"
+ }
+}

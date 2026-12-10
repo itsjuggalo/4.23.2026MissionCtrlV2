@@ -1,0 +1,141 @@
+{
+ "fetched_et": "2026-12-09 22:03:59",
+ "body": {
+  "data": {
+   "data": [
+    {
+     "shares_held": 147430,
+     "price": 902,
+     "reporting_gap": "4 Days",
+     "name": "Deboer Scott J",
+     "shares_chg_percent": -4e-06,
+     "trade_type": "sell",
+     "shares_chg": 0,
+     "filing_date": "2026-10-20",
+     "id": 8108236,
+     "position": "Pres. & Chief Tech & Prod Offr",
+     "trade_date": "2026-10-16"
+    },
+    {
+     "shares_held": 147431,
+     "price": 901,
+     "reporting_gap": "4 Days",
+     "name": "Deboer Scott J",
+     "shares_chg_percent": -0.000678,
+     "trade_type": "sell",
+     "shares_chg": -100,
+     "filing_date": "2026-10-20",
+     "id": 8108235,
+     "position": "Pres. & Chief Tech & Prod Offr",
+     "trade_date": "2026-10-16"
+    },
+    {
+     "shares_held": 147531,
+     "price": 900,
+     "reporting_gap": "4 Days",
+     "name": "Deboer Scott J",
+     "shares_chg_percent": -0.161637,
+     "trade_type": "sell",
+     "shares_chg": -28444,
+     "filing_date": "2026-10-20",
+     "id": 8108234,
+     "position": "Pres. & Chief Tech & Prod Offr",
+     "trade_date": "2026-10-16"
+    },
+    {
+     "shares_held": 56248,
+     "price": 947,
+     "reporting_gap": "1 Days",
+     "name": "RAY MICHAEL CHARLES",
+     "shares_chg_percent": -0.000711,
+     "trade_type": "sell",
+     "shares_chg": -40,
+     "filing_date": "2026-10-15",
+     "id": 8105926,
+     "position": "SVP, Chief Legal Officer",
+     "trade_date": "2026-10-14"
+    },
+    {
+     "shares_held": 56288,
+     "price": 945,
+     "reporting_gap": "1 Days",
+     "name": "RAY MICHAEL CHARLES",
+     "shares_chg_percent": -0.002127,
+     "trade_type": "sell",
+     "shares_chg": -120,
+     "filing_date": "2026-10-15",
+     "id": 8105925,
+     "position": "SVP, Chief Legal Officer",
+     "trade_date": "2026-10-14"
+    },
+    {
+     "shares_held": 56408,
+     "price": 944,
+     "reporting_gap": "1 Days",
+     "name": "RAY MICHAEL CHARLES",
+     "shares_chg_percent": -0.003533,
+     "trade_type": "sell",
+     "shares_chg": -200,
+     "filing_date": "2026-10-15",
+     "id": 8105924,
+     "position": "SVP, Chief Legal Officer",
+     "trade_date": "2026-10-14"
+    },
+    {
+     "shares_held": 56608,
+     "price": 943,
+     "reporting_gap": "1 Days",
+     "name": "RAY MICHAEL CHARLES",
+     "shares_chg_percent": -0.004222,
+     "trade_type": "sell",
+     "shares_chg": -240,
+     "filing_date": "2026-10-15",
+     "id": 8105923,
+     "position": "SVP, Chief Legal Officer",
+     "trade_date": "2026-10-14"
+    },
+    {
+     "shares_held": 56848,
+     "price": 942,
+     "reporting_gap": "1 Days",
+     "name": "RAY MICHAEL CHARLES",
+     "shares_chg_percent": -0.005598,
+     "trade_type": "sell",
+     "shares_chg": -320,
+     "filing_date": "2026-10-15",
+     "id": 8105922,
+     "position": "SVP, Chief Legal Officer",
+     "trade_date": "2026-10-14"
+    },
+    {
+     "shares_held": 57168,
+     "price": 941,
+     "reporting_gap": "1 Days",
+     "name": "RAY MICHAEL CHARLES",
+     "shares_chg_percent": -0.003486,
+     "trade_type": "sell",
+     "shares_chg": -200,
+     "filing_date": "2026-10-15",
+     "id": 8105921,
+     "position": "SVP, Chief Legal Officer",
+     "trade_date": "2026-10-14"
+    },
+    {
+     "shares_held": 57368,
+     "price": 939,
+     "reporting_gap": "1 Days",
+     "name": "RAY MICHAEL CHARLES",
+     "shares_chg_percent": -0.009667,
+     "trade_type": "sell",
+     "shares_chg": -560,
+     "filing_date": "2026-10-15",
+     "id": 8105920,
+     "position": "SVP, Chief Legal Officer",
+     "trade_date": "2026-10-14"
+    }
+   ]
+  },
+  "status_code": 0,
+  "status_msg": "success"
+ }
+}

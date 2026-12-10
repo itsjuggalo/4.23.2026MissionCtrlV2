@@ -1,0 +1,8 @@
+{
+ "fetched_et": "2026-12-09 22:06:26",
+ "body": {
+  "data": null,
+  "status_code": 5105,
+  "status_msg": "The current user level is not allowed to access this interface, please upgrade your permissions"
+ }
+}

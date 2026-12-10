@@ -1,0 +1,16 @@
+{
+  "_note": "AInvest flow desk config (DECISIONS R57). Budget numbers are OUR caps. The plan's real per-day limit is not published; measured 2026-12-09: about 4 calls a minute, 4014 beyond that.",
+  "max_tickers": 3,
+  "insider_rows_shown": 1,
+  "congress_rows_shown": 1,
+  "digest_max_age_min": 45,
+  "budget": {"calls_per_minute": 3, "calls_per_run": 9, "calls_per_day": 300},
+  "ttl_seconds": {"consensus": 21600, "insider": 21600, "congress": 21600, "news": 600},
+  "endpoints": {
+    "consensus": {"path": "analysis-ratings/consensus", "enabled": true},
+    "insider":   {"path": "ownership/insider", "enabled": true},
+    "congress":  {"path": "ownership/congress", "enabled": true},
+    "news":      {"path": "news/v1/wire/page/history", "enabled": false,
+                  "reason": "not on this plan (AInvest status 5105, measured 2026-12-09 22:04 ET)"}
+  }
+}

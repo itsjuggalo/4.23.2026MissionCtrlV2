@@ -1,0 +1,121 @@
+{
+ "fetched_et": "2026-12-09 22:06:05",
+ "body": {
+  "data": {
+   "data": [
+    {
+     "id": "H002476543202610020007",
+     "size": "$15K-$50K",
+     "reporting_gap": "25 Days",
+     "name": "Pete Sessions",
+     "trade_type": "sell",
+     "filing_date": "2026-10-27",
+     "state": "TX",
+     "trade_date": "2026-10-02",
+     "party": "Republican"
+    },
+    {
+     "id": "H002471749202608180009",
+     "size": "$1K-$15K",
+     "reporting_gap": "23 Days",
+     "name": "Gil Cisneros",
+     "trade_type": "sell",
+     "filing_date": "2026-09-10",
+     "state": "CA",
+     "trade_date": "2026-08-18",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002471749202605290014",
+     "size": "$1K-$15K",
+     "reporting_gap": "10 Days",
+     "name": "Gil Cisneros",
+     "trade_type": "buy",
+     "filing_date": "2026-06-08",
+     "state": "CA",
+     "trade_date": "2026-05-29",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002471749202604140009",
+     "size": "$1K-$15K",
+     "reporting_gap": "24 Days",
+     "name": "Gil Cisneros",
+     "trade_type": "buy",
+     "filing_date": "2026-05-08",
+     "state": "CA",
+     "trade_date": "2026-04-14",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002477647202604130085",
+     "size": "$1K-$15K",
+     "reporting_gap": "28 Days",
+     "name": "Ro Khanna",
+     "trade_type": "sell",
+     "filing_date": "2026-05-11",
+     "state": "CA",
+     "trade_date": "2026-04-13",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002471862202603310005",
+     "size": "$1K-$15K",
+     "reporting_gap": "237 Days",
+     "name": "Harriet Hageman",
+     "trade_type": "buy",
+     "filing_date": "2026-11-23",
+     "state": "WY",
+     "trade_date": "2026-03-31",
+     "party": "Republican"
+    },
+    {
+     "id": "H002477647202603300072",
+     "size": "$15K-$50K",
+     "reporting_gap": "8 Days",
+     "name": "Ro Khanna",
+     "trade_type": "buy",
+     "filing_date": "2026-04-07",
+     "state": "CA",
+     "trade_date": "2026-03-30",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002471749202603130029",
+     "size": "$15K-$50K",
+     "reporting_gap": "25 Days",
+     "name": "Gil Cisneros",
+     "trade_type": "sell",
+     "filing_date": "2026-04-07",
+     "state": "CA",
+     "trade_date": "2026-03-13",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002477647202603100038",
+     "size": "$1K-$15K",
+     "reporting_gap": "28 Days",
+     "name": "Ro Khanna",
+     "trade_type": "buy",
+     "filing_date": "2026-04-07",
+     "state": "CA",
+     "trade_date": "2026-03-10",
+     "party": "Democrat"
+    },
+    {
+     "id": "H002477647202602240037",
+     "size": "$15K-$50K",
+     "reporting_gap": "13 Days",
+     "name": "Ro Khanna",
+     "trade_type": "sell",
+     "filing_date": "2026-03-09",
+     "state": "CA",
+     "trade_date": "2026-02-24",
+     "party": "Democrat"
+    }
+   ]
+  },
+  "status_code": 0,
+  "status_msg": "success"
+ }
+}
