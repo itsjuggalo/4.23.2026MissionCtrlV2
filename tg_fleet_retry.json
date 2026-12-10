@@ -1,0 +1,4 @@
+{
+  "_doc": "tg_fleet: a send that failed to CONNECT (refused, reset, DNS, connect timeout) is retried after each delay in order. An HTTP answer or a read timeout is never retried (no double post). Selfheal3 2026-12-10.",
+  "retry_delays_s": [5, 30]
+}

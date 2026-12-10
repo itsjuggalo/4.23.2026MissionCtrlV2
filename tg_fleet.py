@@ -21,7 +21,9 @@ bot has exactly ONE function. This module:
 import json
 import os
 import sqlite3
+import socket
 import sys
+import time
 import urllib.parse
 import urllib.request, urllib.error
 
@@ -31,6 +33,7 @@ SEC = os.path.expanduser("~/.openclaw/secrets")
 VAULT = os.path.expanduser("~/.openclaw/vault.db")
 MANIFEST = os.path.expanduser("~/.openclaw/telegram_fleet.json")
 CHAT_FILE = os.path.join(SEC, "telegram-chat-id.txt")
+RETRY_CFG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tg_fleet_retry.json")
 
 # function → identity. `src` = where the token CURRENTLY lives (for harvest):
 #   ("file", name) flat secret file · ("vault", key) existing vault key · ("cloud", None) Mike pastes.
@@ -705,6 +708,51 @@ def _ledger(fn, text, ok, html=False):
         pass
 
 
+def _retry_delays():
+    """Seconds to wait before each retry of a send that failed to CONNECT (tg_fleet_retry.json `retry_delays_s`).
+    A missing or unreadable config means no retry, never a crash."""
+    try:
+        return [float(x) for x in json.load(open(RETRY_CFG))["retry_delays_s"]]
+    except Exception:
+        return []
+
+
+def _is_connect_error(e):
+    """True only when the request most likely never reached Telegram: connection refused / reset / aborted, DNS, connect
+    timeout. An HTTP answer (HTTPError) or a read timeout (the server may have posted it) is never retried, so a
+    retry cannot double-post."""
+    if isinstance(e, urllib.error.HTTPError):
+        return False
+    if isinstance(e, requests.exceptions.ReadTimeout):
+        return False
+    if isinstance(e, requests.exceptions.ConnectionError):      # includes ConnectTimeout
+        return True
+    if isinstance(e, urllib.error.URLError):
+        return isinstance(e.reason, (ConnectionError, socket.gaierror))
+    return False
+
+
+def _with_connect_retry(do):
+    """Run do(); on a connection error wait the configured delays (5 s, 30 s) and run it again; any other error, or the
+    last failure, is raised unchanged. do() must reopen anything it consumes (files)."""
+    delays = _retry_delays()
+    for i in range(len(delays) + 1):
+        try:
+            return do()
+        except Exception as e:
+            if i >= len(delays) or not _is_connect_error(e):
+                raise
+            print(f"connection error ({type(e).__name__}); retry {i + 1}/{len(delays)} in {delays[i]:g}s", file=sys.stderr)
+            time.sleep(delays[i])
+
+
+def _post_file(url, data, field, path):
+    def do():
+        with open(path, "rb") as fh:
+            return requests.post(url, data=data, files={field: fh}, timeout=90).json()
+    return _with_connect_retry(do)
+
+
 def send(fn, msg, html=False):
     """Post `msg` to Mike's chat as `fn`. html=True → parse_mode=HTML (callers must escape
     dynamic text with tg_format.esc). If Telegram rejects the markup the message is re-sent
@@ -738,7 +786,8 @@ def send(fn, msg, html=False):
             d["parse_mode"] = mode
         data = urllib.parse.urlencode(d).encode()
         try:
-            return json.load(urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data=data, timeout=15))
+            return json.load(_with_connect_retry(
+                lambda: urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data=data, timeout=15)))
         except urllib.error.HTTPError as e:  # Telegram returns 400 + JSON for parse errors
             try:
                 return json.loads(e.read().decode())
@@ -851,21 +900,15 @@ def send_upload(fn, path, caption="", as_doc=False, html=False, extra=None, anim
         data["caption"] = caption
         if html:
             data["parse_mode"] = "HTML"
-    with open(path, "rb") as fh:
-        r = requests.post(f"https://api.telegram.org/bot{tok}/{method}",
-                          data=data, files={field: fh}, timeout=90).json()
+    r = _post_file(f"https://api.telegram.org/bot{tok}/{method}", data, field, path)
     if not r.get("ok") and html and "parse" in str(r.get("description", "")).lower():
         data.pop("parse_mode", None); data["caption"] = _strip_html(caption)
-        with open(path, "rb") as fh:
-            r = requests.post(f"https://api.telegram.org/bot{tok}/{method}",
-                              data=data, files={field: fh}, timeout=90).json()
+        r = _post_file(f"https://api.telegram.org/bot{tok}/{method}", data, field, path)
     _ledger(fn, f"[{method[4:].lower()} {os.path.basename(path)}] {caption}", r.get("ok"), html)
     if r.get("ok"):
         print(f"sent {os.path.basename(path)} → {label}"); return 0
     if method == "sendVideo":  # codec fallback
-        with open(path, "rb") as fh:
-            r = requests.post(f"https://api.telegram.org/bot{tok}/sendDocument",
-                              data=data, files={"document": fh}, timeout=90).json()
+        r = _post_file(f"https://api.telegram.org/bot{tok}/sendDocument", data, "document", path)
         if r.get("ok"):
             print(f"sent {os.path.basename(path)} → {label} (as document)"); return 0
     print(f"fail: {r.get('description')}"); return 1
