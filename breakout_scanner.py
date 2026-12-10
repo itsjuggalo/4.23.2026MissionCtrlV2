@@ -121,13 +121,18 @@ def bar_meta(bars: list[dict], feed: str, now: datetime | None = None) -> dict:
     try:
         sys.path.insert(0, "/AIWorkWSL/web/missionctrl/pipeline")
         from market_clock import clock as _clock
-        today_open = _clock.is_trading_day(now.date()) and now >= _clock.session_open(now.date())
-        expected = now.date() if today_open else _clock.previous_trading_day(now.date())
-        partial = today_open and now < _clock.session_close(now.date()) and last == now.date()
+        trading = _clock.is_trading_day(now.date())
+        today_open = trading and now >= _clock.session_open(now.date())
+        in_session = today_open and now < _clock.session_close(now.date())
+        # Daily loaders return COMPLETED sessions: while today's session is running the newest complete bar is the
+        # previous trading day's (not STALE). Today's bar is expected only once the session has closed.
+        expected = now.date() if (today_open and not in_session) else _clock.previous_trading_day(now.date())
+        partial = in_session and last == now.date()
     except Exception:  # noqa: BLE001 — calendar unavailable: say so rather than guess
         return {"bar_date": last.isoformat(), "feed": feed, "session": "UNKNOWN (market clock unavailable)"}
     session = ("PARTIAL (session open — volume so far vs full-day average)" if partial
-               else "COMPLETE" if last == expected else f"STALE (last bar {last.isoformat()}, expected {expected.isoformat()})")
+               else ("COMPLETE (prior session — today's bar not in this feed yet)" if in_session and last == expected
+                     else "COMPLETE") if last == expected else f"STALE (last bar {last.isoformat()}, expected {expected.isoformat()})")
     return {"bar_date": last.isoformat(), "feed": feed, "session": session}
 
 

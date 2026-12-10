@@ -32,10 +32,21 @@ def test_bar_meta_partial_and_stale():
     bars = [{"t": "2026-10-21T04:00:00Z"}]
     mid = datetime.fromisoformat("2026-10-21T12:30:00" + ET_OFF)
     assert S.bar_meta(bars, "iex", mid)["session"].startswith("PARTIAL")
-    nxt = datetime.fromisoformat("2026-10-22T12:30:00" + ET_OFF)
+    nxt = datetime.fromisoformat("2026-10-23T12:30:00" + ET_OFF)  # two sessions later: newest complete bar should be 10-22
     assert S.bar_meta(bars, "iex", nxt)["session"].startswith("STALE")
     after = datetime.fromisoformat("2026-10-21T17:00:00" + ET_OFF)
     assert S.bar_meta(bars, "iex", after)["session"] == "COMPLETE"
+
+
+def test_bar_meta_prior_session_bar_in_session_is_not_stale():
+    # 2026-12-07 12:30 ET (Mon, in session): the loader gives completed bars only, newest = Fri 12-04.
+    bars = [{"t": "2026-12-04T05:00:00Z"}]
+    now = datetime.fromisoformat("2026-12-07T12:30:00-05:00")
+    assert S.bar_meta(bars, "yahoo", now)["session"].startswith("COMPLETE")
+    stale = [{"t": "2026-12-03T05:00:00Z"}]
+    assert S.bar_meta(stale, "yahoo", now)["session"].startswith("STALE")
+    after = datetime.fromisoformat("2026-12-07T17:00:00-05:00")
+    assert S.bar_meta(bars, "yahoo", after)["session"].startswith("STALE")
 
 
 def test_cron_dry_run_renders_provenance(tmp_path):
