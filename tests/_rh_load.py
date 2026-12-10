@@ -15,7 +15,9 @@ def pin():
     sys.path.insert(0, r)
     for name, mod in list(sys.modules.items()):
         f = getattr(mod, "__file__", None) or ""
-        if f.startswith(_LIVE):
+        # when the tests run in the live checkout itself, ROOT is the live copy: purging it would delete the test
+        # module that is being imported (KeyError at collection, found 2026-12-10)
+        if f.startswith(_LIVE) and not f.startswith(r + "/"):
             del sys.modules[name]
 
 
