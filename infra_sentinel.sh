@@ -393,7 +393,8 @@ case "$KB" in
     log "mc-kb :8091 /health=$KB — restarting kb-server"
     [ -x "$PM2" ] && "$PM2" restart kb-server >/dev/null 2>&1
     # mc-kb loads LanceDB embeddings at boot (~30-60s) — poll, don't one-shot
-    for i in 1 2 3 4 5 6; do sleep 10; KB=$(probe_kb); case "$KB" in 2*) break;; esac; done
+    # 2026-12-10: 60s was too short under OOM/high load (boot took ~90s) — poll up to 150s
+    for i in $(seq 1 15); do sleep 10; KB=$(probe_kb); case "$KB" in 2*) break;; esac; done
     case "$KB" in
       2*) log "mc-kb self-heal OK";;
       *) spawn_fixer kb "mc-kb :8091 /health still $KB after pm2 restart kb-server" \
