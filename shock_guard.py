@@ -18,7 +18,8 @@ State machine (state file survives runs; debounce stops whipsaw on fake headline
   WATCH/CALM -> CRISIS  needs 2 consecutive trigger runs, OR one extreme print
                         (VIX>=40 or z<=-3.5) which fires immediately.
 Actions on CRISIS (tiered, all wired to EXISTING enforcement):
-  L1  touch ~/.openclaw/decipher_HALT  (decipher refuses new buys — already enforced)
+  L1  touch ~/.openclaw/decipher_HALT  (crisis marker only: decipher stopped reading it 2026-09-15;
+      the copilot shows a crisis note while it is set; nothing places or blocks orders)
       + LOUD Telegram via @PipelineSignals_Bot with reason + what was done
   L2  write ~/.openclaw/decipher_STRESS json (decipher tightens trail + scales size)
       — STRESS also engages alone at VIX>=25 without CRISIS (silent note)
@@ -26,7 +27,8 @@ Actions on CRISIS (tiered, all wired to EXISTING enforcement):
       (RETIRED 2026-10-20 + this change: the guard reads no account; it only prints advisory text) (was: PAPER ONLY —
       Robinhood positions get the alert text telling Mike exactly what to close)
 Recovery: HALT is NEVER auto-removed. When calm holds 30 min, guard sends a
-stand-down note; Mike replies RESUME to @PipelineSignals_Bot (dm_responder clears).
+stand-down note. To clear: `python3 shock_guard.py --resume` (Claude runs it on Mike's word;
+the old RESUME reply handler is gone, 2026-12-10). Clearing also lets STRESS auto-clear.
 STRESS auto-clears at VIX<23 (hysteresis).
 
 Off switch: touch ~/.openclaw/shock_guard_OFF.
@@ -380,7 +382,29 @@ def load_state() -> dict:
                 "calm_since": None, "news_since": None}
 
 
+def resume(halt_path: Path = HALT_FILE, state_path: Path = STATE) -> str:
+    """Clear the crisis flag and set the state back to CALM (Mike's call; replaces the gone RESUME reply handler).
+    Keeps every other state field. Sends nothing; STRESS then auto-clears on the next run if VIX is under VIX_CLEAR."""
+    had_flag = halt_path.exists()
+    try:
+        st = json.loads(state_path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        st = None
+    was = (st or {}).get("level")
+    if not had_flag and was != "CRISIS":
+        return "no crisis flag set and state is not CRISIS: nothing to clear"
+    halt_path.unlink(missing_ok=True)
+    if st is not None:
+        st.update({"level": "CALM", "calm_since": None, "calm_notes": 0, "trigger_runs": 0})
+        state_path.write_text(json.dumps(st), encoding="utf-8")
+    log_event("resume", {"had_flag": had_flag, "was_level": was})
+    return f"cleared: crisis flag {'removed' if had_flag else 'was not set'}; state {was} -> CALM"
+
+
 def main() -> int:
+    if "--resume" in sys.argv[1:]:
+        print(resume())
+        return 0
     if OFF_FILE.exists():
         return 0
     full = market_open()
@@ -484,12 +508,12 @@ def main() -> int:
         if headlines:
             blocks.append("headlines: " + tgf.esc(" | ".join(headlines)))
         blocks += [tgf.section("Done automatically"),
-                   "1. New buys HALTED (decipher_HALT set)",
+                   "1. Crisis flag set (advisory only: nothing places or blocks orders)",
                    "2. Stress flag set (decipher_STRESS)",
                    tgf.section("0-2 DTE options (these die first in a crash)"),
                    l3,
                    "\n"
-                   f"Reply {tgf.b('RESUME')} here when you want trading back on."]
+                   "To clear the crisis flag when calm, ask Claude to run the shock-guard resume."]
         telegram(tgf.join(*blocks), loud=True)
         log_event("crisis", {"reason": reason, "vix": vix, "z": z,
                              "headlines": headlines})
@@ -504,13 +528,13 @@ def main() -> int:
             # De-spam (2026-06-15): the stand-down used to re-ping every 30 min for the
             # whole session (~10×/day on 06-13) because calm_since reset each fire. Now it
             # sends ONCE at 30 min, then at most ONE quiet backstop ~4h later, then goes
-            # silent. HALT stays ON until Mike replies RESUME (dm_responder clears it);
+            # silent. HALT stays ON until `shock_guard.py --resume` runs (Mike's call);
             # we just stop nagging. Any fresh trigger re-arms the whole clock above.
             due = (notes == 0 and elapsed >= 1800) or (notes == 1 and elapsed >= 4 * 3600)
             if due:
-                tail = ("HALT still ON — reply <b>RESUME</b> to clear it."
+                tail = ("Crisis flag still set — ask Claude to run the shock-guard resume to clear it."
                         if notes == 0 else
-                        "HALT is STILL ON (no RESUME seen) — reply <b>RESUME</b> when ready. "
+                        "Crisis flag is STILL set — ask Claude to run the shock-guard resume when ready. "
                         "This is the last reminder.")
                 telegram(tgf.join(
                     tgf.hdr("✅", "Shock Guard — Calm"),
