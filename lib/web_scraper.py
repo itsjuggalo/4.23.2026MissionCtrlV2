@@ -33,14 +33,16 @@ DEFAULT_UA = "MissionCtrl-WebScraper/1.0"
 
 
 def _load_firecrawl_key():
-    p = SECRETS / "firecrawl_api_key"
-    if p.exists():
-        try:
-            k = p.read_text().strip()
-            if k and len(k) > 10:
-                return k
-        except Exception:
-            pass
+    # The secrets store file is `firecrawl_key` (name checked 2026-12-10); the old `firecrawl_api_key` is kept as a fallback.
+    for name in ("firecrawl_key", "firecrawl_api_key"):
+        p = SECRETS / name
+        if p.exists():
+            try:
+                k = p.read_text().strip()
+                if k and len(k) > 10:
+                    return k
+            except Exception:
+                pass
     return None
 
 
