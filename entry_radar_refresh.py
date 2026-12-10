@@ -170,6 +170,28 @@ def analyze(sym, bars):
     }
 
 
+
+def morning_lines(rows):
+    """The 07:00 ET card. AT ENTRY rows carry their computed zone (21-day EMA +/- 0.4 ATR). An OVERSOLD row is a
+    bounce watch, not a buy: it shows no entry zone (that zone sits above a falling price) and names the 21-day line it
+    has to reclaim. Empty list = stay silent."""
+    listed = [r for r in rows if r["status"] in ("AT ENTRY", "OVERSOLD")]
+    if not listed:
+        return []
+    listed.sort(key=lambda r: (r["status"] != "AT ENTRY", r["sym"]))
+    lines = ["🌅 ENTRY RADAR — at the open (🎯 at its entry zone · 🩹 oversold, watch only)", ""]
+    for r in listed:
+        if r["status"] == "AT ENTRY":
+            lines.append(f"🎯 AT ENTRY {r['sym']} ${r['price']} (RSI {r['rsi']})")
+            lines.append(f"   zone ${r['entryLo']}–${r['entryHi']}")
+        else:
+            lines.append(f"🩹 OVERSOLD {r['sym']} ${r['price']} (RSI {r['rsi']}) — watch only, no entry zone")
+            lines.append(f"   below its 21-day line ${r['ema21']}")
+        lines.append(f"   {r['note']}")
+    lines.append("")
+    lines.append("Don't chase. Advisory only.")
+    return lines
+
 if __name__ == "__main__":
     from zoneinfo import ZoneInfo
     now_et = datetime.now(ZoneInfo("America/New_York"))
@@ -234,21 +256,13 @@ if __name__ == "__main__":
     # ET explicitly: the cron sets TZ=America/New_York, but a manual run without
     # it would read UTC and fire this at 3am ET instead.
     if now_et.hour == 7:
-        buyable = [r for r in rows if r["status"] in ("AT ENTRY", "OVERSOLD")]
-        if buyable:
-            buyable.sort(key=lambda r: (r["status"] != "AT ENTRY", r["sym"]))
-            lines = ["🌅 ENTRY RADAR — buyable at the open", ""]
-            for r in buyable:
-                tag = "🎯 AT ENTRY" if r["status"] == "AT ENTRY" else "🩹 OVERSOLD"
-                lines.append(f"{tag} {r['sym']} ${r['price']} (RSI {r['rsi']})")
-                lines.append(f"   zone ${r['entryLo']}–${r['entryHi']}")
-                lines.append(f"   {r['note']}")
-            lines.append("")
-            lines.append("Don't chase. Advisory only.")
+        lines = morning_lines(rows)
+        if lines:
+            n_listed = sum(1 for r in rows if r["status"] in ("AT ENTRY", "OVERSOLD"))
             try:
                 subprocess.run([os.path.join(HOME, "bin", "tg-send-msg"), "\n".join(lines)],
                                timeout=20, check=False)
-                print(f"morning roster sent: {len(buyable)} buyable")
+                print(f"morning roster sent: {n_listed} listed")
             except Exception as e:
                 print(f"morning roster send failed: {e}")
         else:
