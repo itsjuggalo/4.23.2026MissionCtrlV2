@@ -8,6 +8,9 @@ Per relayed node: newest item at the SOURCE (RTDB keys are epoch seconds) vs new
   RELAY LAG the source has items newer than the relay's newest (> LAG_MIN) → relay missed something
   QUIET     source itself silent > QUIET_DAYS (vendor stopped posting there — not a relay fault)
 Also lists UNTAPPED source nodes (live at the source, not in the relay's stream list).
+A node ADDED to the relay's stream list is stamped (`relayed_since` in liveness.json) the first run this job sees it:
+a source item older than the stamp predates the node's relay start, so it is not a lag (the relay only records
+the existing keys on its first snapshot and sends what comes after).
   firebase_liveness.py [--post]   (default prints; --post also posts to #broadcast-log)
 Writes ~/.openclaw/data/firebase/liveness.json for Data Health / the vendor scorecard.
 """
@@ -67,6 +70,32 @@ def relay_newest():
             datetime.fromisoformat(first).timestamp() if first else None)
 
 
+def node_state(src, rel, now, window_start, since=None):
+    """OK / RELAY LAG / QUIET / EMPTY for one relayed node. `since` = when this job first saw the node in the relay's
+    stream list (None for a node that was always there)."""
+    if src is None:
+        return "EMPTY"
+    if now - src > QUIET_DAYS * 86400:
+        return "QUIET"
+    if rel is None and ((window_start and src < window_start) or (since and src < since)):
+        return "OK"  # newest source item predates the relay store's window or this node's relay start: nothing to compare
+    if rel is None or src - rel > LAG_MIN * 60:
+        return "RELAY LAG"
+    return "OK"
+
+
+def relayed_since(prev, feeds, now):
+    """{feed: epoch} for nodes added to the stream list since the previous run (stamps carried forward; a node that
+    left the list is dropped). With no previous run on file nothing is called new."""
+    since = dict(prev.get("relayed_since") or {})
+    known = {r.get("feed") for r in prev.get("nodes") or []}
+    if known:
+        for f in feeds:
+            if f not in known and f not in since:
+                since[f] = now
+    return {f: t for f, t in since.items() if f in feeds}
+
+
 def fmt(ts):
     return datetime.fromtimestamp(ts, ET).strftime("%m-%d %H:%M") if ts else "never"
 
@@ -81,22 +110,18 @@ def main():
         sys.exit("could not parse the relay stream list — report it, do not guess")
     relayed = {p for _, p in streams}
     rn, window_start = relay_newest()
+    try:
+        prev = json.loads(OUT.read_text())
+    except Exception:
+        prev = {}
+    # FlowGreeks nodes are keyed by contract/day, not epoch; flow freshness is covered by Data Health
+    streams_checked = [(f, p) for f, p in streams if not p.startswith("FlowGreeks")]
+    since = relayed_since(prev, [f for f, _ in streams_checked], now)
     rows = []
-    for feed, path in streams:
-        if path.startswith("FlowGreeks"):
-            continue  # keyed by contract/day, not epoch; flow freshness is covered by Data Health
+    for feed, path in streams_checked:
         src = newest_epoch(path)
         rel = rn.get(feed)
-        if src is None:
-            state = "EMPTY"
-        elif now - src > QUIET_DAYS * 86400:
-            state = "QUIET"
-        elif rel is None and window_start and src < window_start:
-            state = "OK"  # newest source item predates the relay store's window — nothing to compare
-        elif rel is None or src - rel > LAG_MIN * 60:
-            state = "RELAY LAG"
-        else:
-            state = "OK"
+        state = node_state(src, rel, now, window_start, since.get(feed))
         rows.append({"feed": feed, "path": path, "source_newest": src, "relay_newest": rel, "state": state})
     untapped = []
     for v in VENDORS:
@@ -110,7 +135,7 @@ def main():
                 untapped.append({"path": p, "source_newest": src})
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({"as_of_et": datetime.now(ET).isoformat(timespec="seconds"), "nodes": rows,
-                               "untapped_live": untapped}, indent=1))
+                               "untapped_live": untapped, "relayed_since": since}, indent=1))
     lag = [r for r in rows if r["state"] == "RELAY LAG"]
     quiet = [r for r in rows if r["state"] == "QUIET"]
     ok = [r for r in rows if r["state"] == "OK"]
