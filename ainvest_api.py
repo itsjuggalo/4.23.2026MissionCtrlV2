@@ -187,7 +187,9 @@ def _trades(body, what: str, keep: tuple[str, ...]) -> dict:
     rows = [r for r in _rows(body) if isinstance(r, dict) and r.get("trade_date")]
     if not rows:
         return missing(f"no {what} returned by AInvest")
-    rows.sort(key=lambda r: (r["trade_date"], r.get("filing_date") or ""), reverse=True)
+    # newest first; within one day the largest trade leads, so the row shown is never a 0-share line
+    rows.sort(key=lambda r: (r["trade_date"], r.get("filing_date") or "",
+                             abs(r["shares_chg"]) if isinstance(r.get("shares_chg"), (int, float)) else 0), reverse=True)
     t = [str(r.get("trade_type") or "").lower() for r in rows]
     return {"status": "ok", "n": len(rows), "buys": t.count("buy"), "sells": t.count("sell"),
             "other": len(t) - t.count("buy") - t.count("sell"), "latest_trade_date": rows[0]["trade_date"],

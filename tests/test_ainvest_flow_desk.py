@@ -296,3 +296,20 @@ def test_chunking_keeps_ticker_blocks_whole_and_under_cap():
 
 def test_insider_without_position_not_printed_as_none():
     assert "None" not in desk._insider_who({"name": "ARNOLD FRANCES", "position": None, "shares_chg": -82, "price": 291})
+
+
+def test_insider_shown_trade_is_the_largest_of_the_newest_date_not_a_zero_share_row():
+    # AInvest returned a 0-share "sell" first for MU on 2026-10-16; the card must not headline "+0 sh · sell".
+    import ainvest_api as api
+    body = {"status_code": 0, "data": {"data": [
+        {"name": "A", "position": "CFO", "trade_date": "2026-10-16", "filing_date": "2026-10-20", "trade_type": "sell",
+         "shares_chg": 0, "price": 902, "shares_held": 10},
+        {"name": "A", "position": "CFO", "trade_date": "2026-10-16", "filing_date": "2026-10-20", "trade_type": "sell",
+         "shares_chg": -5000, "price": 900, "shares_held": 10},
+        {"name": "A", "position": "CFO", "trade_date": "2026-10-16", "filing_date": "2026-10-20", "trade_type": "sell",
+         "shares_chg": -100, "price": 901, "shares_held": 10},
+        {"name": "B", "position": "CEO", "trade_date": "2026-10-01", "filing_date": "2026-10-03", "trade_type": "sell",
+         "shares_chg": -90000, "price": 800, "shares_held": 10}]}}
+    r = api.parse_insider(body)
+    assert r["rows"][0]["shares_chg"] == -5000
+    assert r["latest_trade_date"] == "2026-10-16" and r["sells"] == 4
