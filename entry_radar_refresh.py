@@ -171,6 +171,23 @@ def analyze(sym, bars):
 
 
 
+def price_basis(r):
+    """Where a row's price comes from, for the card (market-data rule 2: every sent number names its source and data
+    time). The price is the last daily bar's close; `lastBar` is that bar's time and `source` the bar feed."""
+    src = str(r.get("source") or "")
+    if not src:
+        feed = "source not recorded"
+    elif src.lower().startswith("robinhood"):
+        feed = "Robinhood daily bars"
+    elif "yahoo" in src.lower():
+        feed = "Yahoo daily bars (not Robinhood)"
+    else:
+        feed = src
+    day = str(r.get("lastBar") or "")[:10]
+    when = f"close of {day[5:]}" if len(day) == 10 and day[4] == "-" else "last daily close"
+    return f"   price = {when} · {feed}"
+
+
 def morning_lines(rows):
     """The 07:00 ET card. AT ENTRY rows carry their computed zone (21-day EMA +/- 0.4 ATR). An OVERSOLD row is a
     bounce watch, not a buy: it shows no entry zone (that zone sits above a falling price) and names the 21-day line it
@@ -183,9 +200,11 @@ def morning_lines(rows):
     for r in listed:
         if r["status"] == "AT ENTRY":
             lines.append(f"🎯 AT ENTRY {r['sym']} ${r['price']} (RSI {r['rsi']})")
+            lines.append(price_basis(r))
             lines.append(f"   zone ${r['entryLo']}–${r['entryHi']}")
         else:
             lines.append(f"🩹 OVERSOLD {r['sym']} ${r['price']} (RSI {r['rsi']}) — watch only, no entry zone")
+            lines.append(price_basis(r))
             lines.append(f"   below its 21-day line ${r['ema21']}")
         lines.append(f"   {r['note']}")
     lines.append("")

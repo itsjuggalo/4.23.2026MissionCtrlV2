@@ -43,3 +43,20 @@ def test_at_entry_row_keeps_its_zone():
 
 def test_nothing_qualifies_gives_no_lines():
     assert er.morning_lines([dict(OS, status="NO EDGE")]) == []
+
+
+# 2026-12-11: every sent number names its source and data time (market-data rule 2). The 07:40 card printed
+# "NVDA $125.57" with neither; the price is the last daily bar's close, so the card says which session and whose bars.
+def test_each_row_names_the_close_date_and_the_bar_source():
+    rows = [dict(AT, lastBar="2026-12-10T05:00:00Z", source="robinhood(daily bars)"),
+            dict(OS, lastBar="2026-12-10T05:00:00Z", source="yahoo (not Robinhood)")]
+    lines = er.morning_lines(rows)
+    aapl = lines[[i for i, l in enumerate(lines) if "AAPL" in l][0] + 1]
+    nvda = lines[[i for i, l in enumerate(lines) if "NVDA" in l][0] + 1]
+    assert aapl.strip() == "price = close of 12-10 · Robinhood daily bars"
+    assert nvda.strip() == "price = close of 12-10 · Yahoo daily bars (not Robinhood)"
+
+
+def test_a_row_without_bar_time_or_source_says_so_instead_of_guessing():
+    lines = er.morning_lines([dict(OS)])
+    assert any(l.strip() == "price = last daily close · source not recorded" for l in lines)
