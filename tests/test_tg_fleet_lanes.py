@@ -105,3 +105,11 @@ def test_boba_desk_has_its_own_unused_bot():
     assert F.FLEET["boba_desk"]["role"] == "interactive"
     assert [f for f in F.FLEET if F.BOT_ID.get(f) == 8637552667] == ["boba_desk"]
     assert "hermes_relay" not in F.FLEET and F.BOT_ID["boba_desk"] != F.BOT_ID["trading_digest"]
+
+
+def test_retired_quantum_card_is_not_dry_run():
+    """2026-12-11: the quantum lane's dry-run (src/iv_tg.py) was retired 2026-10-23 and prints a Yahoo VIX close, so the
+    lane check failed 'numeric-price' every day. A retired lane has no dry-run command; the checker marks it SKIPPED."""
+    spec = F.CHARTER["quantum"]
+    assert not spec.get("dry_run_cmd")
+    assert "retired" in str(spec.get("dry_run_retired", "")).lower()

@@ -425,8 +425,12 @@ CHARTER = {
         # correctly SKIPPED, not a live-send risk here — but still not functional).
         # Fixed to no flags at all, which IS the dry-run path. Verified live: `iv_tg.py`
         # (no args) exits 0, prints the DRY RUN preview, sends nothing (2026-09-15).
-        dry_run_cmd=["./.venv/bin/python", "src/iv_tg.py"],
-        cwd="/AIWorkWSL/labs/quantum",
+        # Retired 2026-10-23 (supercomputer.sh retired by Mike; last iv_tg send in the ledger 2026-10-06): the IV card
+        # no longer sends, and its dry-run printed a Yahoo ^VIX close, so the lane check failed numeric-price and
+        # cross-lane-price every day. No dry-run command = the checker marks the lane SKIPPED. The remaining
+        # research_desk senders (payoff_chart, spy_straddle_lab, tg_day_spacer) are not covered by this charter lane.
+        dry_run_cmd=None,
+        dry_run_retired="2026-10-23 iv_tg.py card retired (supercomputer.sh)",
     ),
     "options_position_scorecard": dict(
         fleet="trading_command",
