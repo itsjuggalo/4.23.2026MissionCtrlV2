@@ -43,4 +43,38 @@ def test_alert_names_source(monkeypatch):
     monkeypatch.setattr(m, "STATE", m.Path("/nonexistent/x.json"))
     monkeypatch.setattr(m, "save", lambda *a: None)
     m.main()
-    assert "Robinhood)" in posts[0] and "Yahoo, not Robinhood)" in posts[0]
+    assert "Robinhood," in posts[0] and "Yahoo, not Robinhood," in posts[0]
+
+
+def _shock_env(monkeypatch, tmp_path, asof_vix="2026-12-10T20:41:00+00:00"):
+    """Channel list with `risk` and NO `risk-alerts` (the live server since the June reorg); VIX + SPY both trip."""
+    posts = []
+    monkeypatch.setattr(m.sd, "_api", lambda path: [{"name": "general-x", "id": "1"}, {"name": "risk", "id": "777"}])
+    monkeypatch.setattr(m.sd, "post", lambda cid, msg: posts.append((cid, msg)))
+    monkeypatch.setattr(m, "STATE", tmp_path / "seen.json")
+
+    def q(s):
+        m.SRC[s] = "Robinhood"
+        m.ASOF[s] = asof_vix if s == "^VIX" else None
+        return {"^VIX": (30.0, 5.0), "SPY": (700.0, -2.0)}[s]   # level trigger + SPY move; no VIX-jump
+    monkeypatch.setattr(m, "quote", q)
+    m.SRC.clear(); m.ASOF.clear()
+    return posts
+
+
+def test_posts_once_to_risk_channel_and_dedupes(monkeypatch, tmp_path):
+    posts = _shock_env(monkeypatch, tmp_path)
+    m.main()
+    assert [cid for cid, _ in posts] == ["777"]           # exactly one post, to the id of #risk
+    assert m.STATE.exists()                               # dedupe state written
+    m.main()
+    assert len(posts) == 1                                # same day, same triggers: nothing more
+
+
+def test_message_has_data_time_and_no_sizing_words(monkeypatch, tmp_path):
+    posts = _shock_env(monkeypatch, tmp_path)
+    m.main()
+    msg = posts[0][1]
+    assert "as of 3:41 PM ET" in msg                      # the quote's time, ET (20:41 UTC), not the send time
+    assert "as-of unknown" in msg                         # SPY quote had no data time: said so, not invented
+    assert "cut size" not in msg and "tighten stops, favor defined-risk" in msg
