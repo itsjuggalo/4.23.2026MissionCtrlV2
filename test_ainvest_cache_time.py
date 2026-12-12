@@ -146,3 +146,38 @@ def test_collect_stamps_each_half_with_the_clock_at_its_read(monkeypatch):
     ticks = iter([T1, T1B, T1C])
     out = ac.collect(c, [("NVDA", True, True), ("TSLA", True, False)], sleep=lambda s: None, wall=lambda: next(ticks))
     assert out["NVDA"]["at"] == {"analyst": T1, "congress": T1B} and out["TSLA"]["at"] == {"analyst": T1C}
+
+
+# -- "AInvest answered: no analyst covers this" is an answer, not a failed request (index ETFs: SPY, QQQ, IWM) --------------
+
+def test_an_answer_with_no_ratings_is_no_coverage_and_an_error_answer_is_a_failure(monkeypatch):
+    c, _ = _client(monkeypatch, FakeBudget(), {"status_code": 0, "data": {}})
+    assert ac.fetch_analyst(c, "SPY") == ac.NO_COVERAGE
+    c, _ = _client(monkeypatch, FakeBudget(), {"status_code": 5000, "status_msg": "Request info error"})
+    assert ac.fetch_analyst(c, "SPY") is None
+
+
+def test_no_coverage_is_stored_with_its_time_and_is_not_an_error():
+    out = ac.assemble({}, ["SPY", "NVDA"], {"SPY": {"analyst": ac.NO_COVERAGE, "congress": TRADE, "at": {"analyst": T1, "congress": T1B}},
+                                           "NVDA": {"analyst": ROW, "congress": TRADE}}, T2)
+    assert out["analystNone"] == {"SPY": T1} and "SPY" not in out["analyst"] and "SPY" not in out["analystAt"]
+    assert out["errors"] == {} and out["stats"] == {"analyst_ok": 1, "congress_ok": 2, "tickers": 2, "analyst_none": 1}
+
+
+def test_a_stored_row_survives_a_later_no_coverage_answer():
+    first = ac.assemble({}, ["NVDA"], {"NVDA": {"analyst": ROW, "congress": TRADE}}, T1)
+    second = ac.assemble(first, ["NVDA"], {"NVDA": {"analyst": ac.NO_COVERAGE}}, T2)
+    assert second["analyst"]["NVDA"] == ROW and second["analystAt"]["NVDA"] == T1 and second["analystNone"] == {"NVDA": T2}
+
+
+def test_plan_does_not_ask_again_while_a_no_coverage_answer_is_fresh():
+    prior = {"analyst": {}, "congress": {"SPY": TRADE}, "congressAt": {"SPY": "2026-12-11T13:05:00+00:00"}, "analystNone": {"SPY": "2026-12-11T13:05:00+00:00"}}
+    assert ac.plan(prior, ["SPY"], NOW) == []                                         # 7 h old: nothing due
+    assert ac.plan(prior, ["SPY"], "2026-12-12T13:05:00+00:00") == [("SPY", True, True)]   # 24 h old: ask again
+
+
+def test_a_run_that_only_heard_no_coverage_did_not_fail():
+    out = ac.assemble({}, ["SPY"], {"SPY": {"analyst": ac.NO_COVERAGE}}, T1)
+    assert ac.run_failed(out["stats"], asked=1) is False
+    assert ac.run_failed({"analyst_ok": 0, "congress_ok": 0, "tickers": 1, "analyst_none": 0}, asked=2) is True
+    assert ac.run_failed({"analyst_ok": 0, "congress_ok": 0, "tickers": 1, "analyst_none": 0}, asked=0) is False

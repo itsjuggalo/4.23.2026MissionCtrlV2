@@ -169,7 +169,13 @@ class McpClient:
             return d
 
 
-def fetch_analyst(c: McpClient, tk: str) -> dict | None:
+# AInvest answered "success" with no data: no analyst covers the ticker (index ETFs such as SPY, QQQ, IWM).
+# That is an answer. Before 2026-12-12 it was counted as a failed request, so those rows were asked again on every run.
+NO_COVERAGE = "no-coverage"
+
+
+def fetch_analyst(c: McpClient, tk: str) -> dict | str | None:
+    """The consensus row, NO_COVERAGE when AInvest has none for the ticker, or None when the request failed."""
     d = c.tool("get-analyst-ratings", {"ticker": tk})
     if not isinstance(d, dict) or d.get("status_code") not in (0, None):
         return None
@@ -177,7 +183,7 @@ def fetch_analyst(c: McpClient, tk: str) -> dict | None:
     ar = body.get("analysts_ratings") or {}
     tp = body.get("target_price") or {}
     if not ar and not tp:
-        return None
+        return NO_COVERAGE
     return {
         "count": ar.get("count"),
         "buy": ar.get("buy"), "hold": ar.get("hold"), "sell": ar.get("sell"),
@@ -229,6 +235,8 @@ def assemble(prior: dict, tickers: list, results: dict, now_iso: str) -> dict:
     analyst = dict(prior.get("analyst") or {})
     congress = dict(prior.get("congress") or {})
     analyst_at = dict(prior.get("analystAt") or {})
+    analyst_none = dict(prior.get("analystNone") or {})     # ticker -> when AInvest last answered "no analyst coverage"
+    none_a = 0
     congress_at = dict(prior.get("congressAt") or {})
     errors: dict[str, str] = {}
     ok_a = ok_c = 0
@@ -238,7 +246,11 @@ def assemble(prior: dict, tickers: list, results: dict, now_iso: str) -> dict:
             continue
         at = r.get("at") or {}                   # the minute each half was read; the end of the run when absent
         if "analyst" in r:                       # a half that was not asked (still fresh) is absent: no error
-            if r["analyst"]:
+            if r["analyst"] == NO_COVERAGE:      # an answer, not an error; a row stored earlier is kept
+                analyst_none[tk] = at.get("analyst") or now_iso
+                none_a += 1
+            elif r["analyst"]:
+                analyst_none.pop(tk, None)
                 analyst[tk], analyst_at[tk] = r["analyst"], at.get("analyst") or now_iso
                 ok_a += 1
             else:
@@ -262,7 +274,8 @@ def assemble(prior: dict, tickers: list, results: dict, now_iso: str) -> dict:
         "congress": congress,
         "congressAt": congress_at,
         "errors": errors,
-        "stats": {"analyst_ok": ok_a, "congress_ok": ok_c, "tickers": len(tickers)},
+        "analystNone": analyst_none,
+        "stats": {"analyst_ok": ok_a, "congress_ok": ok_c, "tickers": len(tickers), **({"analyst_none": none_a} if none_a else {})},
     }
 
 
@@ -277,7 +290,10 @@ def plan(prior: dict, tickers: list, now_iso: str, min_age_h: float = MIN_AGE_H)
     """[(ticker, ask_analyst, ask_congress)] for the rows that are missing or were read more than min_age_h ago."""
     todo = []
     for tk in tickers:
-        want_a = tk not in (prior.get("analyst") or {}) or _age_h((prior.get("analystAt") or {}).get(tk), now_iso) >= min_age_h
+        if tk in (prior.get("analyst") or {}):
+            want_a = _age_h((prior.get("analystAt") or {}).get(tk), now_iso) >= min_age_h
+        else:                                    # no row: ask, unless AInvest said "no coverage" less than min_age_h ago
+            want_a = _age_h((prior.get("analystNone") or {}).get(tk), now_iso) >= min_age_h
         want_c = tk not in (prior.get("congress") or {}) or _age_h((prior.get("congressAt") or {}).get(tk), now_iso) >= min_age_h
         if want_a or want_c:
             todo.append((tk, want_a, want_c))
@@ -328,9 +344,14 @@ def collect(c, todo: list, sleep=time.sleep, clock=time.monotonic, wall=_utc_now
             break
         results[tk] = r
         a, g = r.get("analyst"), r.get("congress")
-        print(f"  {tk:6} analyst={'ok' if a else ('—' if want_a else 'fresh')} "
+        print(f"  {tk:6} analyst={'none covers it' if a == NO_COVERAGE else 'ok' if a else ('—' if want_a else 'fresh')} "
               f"congress={len(g) if g is not None else ('—' if want_c else 'fresh')}")
     return results
+
+
+def run_failed(stats: dict, asked: int) -> bool:
+    """A run failed only when it asked for rows and not one came back as a row or as a "no coverage" answer."""
+    return bool(asked) and not (stats.get("analyst_ok") or stats.get("congress_ok") or stats.get("analyst_none"))
 
 
 def load_budget(n_rows: int):
@@ -371,8 +392,10 @@ def main() -> int:
     tmp = OUT_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(out, indent=2, default=str))
     tmp.replace(OUT_PATH)
-    print(f"\nwrote {OUT_PATH}  analyst_ok={ok_a}/{len(tickers)} congress_ok={ok_c}/{len(tickers)}")
-    return 0 if (ok_a or ok_c or not todo) else 1
+    print(f"\nwrote {OUT_PATH}  read this run (asked {n_rows}): analyst {ok_a}, congress {ok_c}, "
+          f"no analyst coverage {out['stats'].get('analyst_none', 0)}; "
+          f"file holds {len(out['analyst'])} analyst rows and {len(out['congress'])} congress lists")
+    return 1 if run_failed(out["stats"], asked=n_rows) else 0
 
 
 if __name__ == "__main__":
