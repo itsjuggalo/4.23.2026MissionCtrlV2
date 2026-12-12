@@ -14,11 +14,16 @@ SSE-framed (`event: message\\ndata: {...}`); we parse the `data:` line, then the
 tool payload lives in result.content[0].text as a JSON string.
 
 Output: ~/web/missionctrl/data/ainvest_cache.json  (data/*.json is gitignored)
-  { asOf, generatedMs, tickers[], analyst:{TICKER:{...}}, congress:{TICKER:[...]},
+  { asOf, generatedMs, checkedAt, tickers[], analyst:{TICKER:{...}}, analystAt:{TICKER: iso},
+    congress:{TICKER:[...]}, congressAt:{TICKER: iso},
     errors:{TICKER:msg} }
 
 Never raises; on a partial/failed run it MERGES over the prior cache so the
-routes never lose good data. Run: python3 ~/scripts/ainvest_cache.py
+routes never lose good data. Since 2026-12-12: every request takes its turn in the
+flow desk's shared request budget (ainvest_api.Budget: per minute and per day, one
+state file for every AInvest job), a row read less than MIN_AGE_H ago is not asked
+again, each row keeps the time it was really read, and the day's active flow names
+from the enrichment file join the fixed ticker list. Run: python3 ~/scripts/ainvest_cache.py
 """
 # /// script
 # requires-python = ">=3.10"
@@ -34,6 +39,14 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
+
+try:                                    # the flow desk's request budget: per minute, per day, shared state file
+    from ainvest_api import Budget, BudgetExceeded
+except ImportError:                     # not importable: the run still paces itself with RATE_SLEEP
+    Budget = None
+
+    class BudgetExceeded(Exception):
+        pass
 
 KEY_PATH = Path.home() / ".openclaw" / "secrets" / "ainvest_api_key.txt"
 GATEWAY = os.environ.get("AINVEST_MCP_URL", "https://docsmcp.ainvest.com")
@@ -54,7 +67,15 @@ DEFAULT_TICKERS = [
 RATE_SLEEP = float(os.environ.get("AINVEST_RATE_SLEEP", "7"))   # base pace between calls
 RATE_BACKOFF = float(os.environ.get("AINVEST_RATE_BACKOFF", "30"))  # wait on a 4014
 RATE_RETRIES = int(os.environ.get("AINVEST_RATE_RETRIES", "2"))
-MAX_SECONDS = float(os.environ.get("AINVEST_MAX_SECONDS", "600"))  # hard runtime cap
+MAX_SECONDS = float(os.environ.get("AINVEST_MAX_SECONDS", "1500"))  # hard runtime cap (3 calls a minute is slow)
+# One read per row per day (2026-12-12): a row read less than this long ago is not asked again, so the second run of
+# the day only fills what the first could not, and the day's requests are left for the other AInvest readers.
+MIN_AGE_H = float(os.environ.get("AINVEST_MIN_AGE_H", "20"))
+TICKER_CAP = int(os.environ.get("AINVEST_TICKER_CAP", "40"))
+# The day's active flow names (written by the enrichment job) join the fixed list, so their pages have rows too.
+ENRICH_FILE = Path.home() / ".openclaw" / "workspace" / "directives" / "ainvest_enrichment.json"
+BUDGET_CFG = Path(__file__).resolve().parent / "ainvest_flow_desk_config.json"
+BUDGET_STATE = Path.home() / ".openclaw" / "state" / "ainvest_flow_desk" / "budget.json"
 
 
 def load_key() -> str:
@@ -85,9 +106,10 @@ def _parse_sse_json(raw: str) -> dict | None:
 
 
 class McpClient:
-    def __init__(self, url: str, key: str):
+    def __init__(self, url: str, key: str, budget=None):
         self.url = url
         self.key = key
+        self.budget = budget
         self.sid: str | None = None
 
     def _post(self, method: str, params: dict) -> tuple[int, dict, str]:
@@ -120,7 +142,10 @@ class McpClient:
         return False
 
     def _raw(self, name: str, args: dict) -> dict | None:
-        """One tool call; return the parsed inner payload (content[0].text object)."""
+        """One tool call; return the parsed inner payload (content[0].text object). Takes its turn in the shared
+        request budget first (waits when the minute is full; BudgetExceeded when our own day cap is reached)."""
+        if self.budget is not None:
+            self.budget.acquire()
         s, _, raw = self._post("tools/call", {"name": name, "arguments": args})
         if s != 200:
             return None
@@ -191,62 +216,163 @@ def load_prior() -> dict:
         return {"analyst": {}, "congress": {}}
 
 
-def main() -> int:
-    tickers = os.environ.get("AINVEST_CACHE_TICKERS")
-    tickers = [t.strip().upper() for t in tickers.split(",") if t.strip()] if tickers else DEFAULT_TICKERS
+def assemble(prior: dict, tickers: list, results: dict, now_iso: str) -> dict:
+    """Merge this run's answers over the stored file. Pure: no network, no clock.
 
-    key = load_key()
-    c = McpClient(GATEWAY, key)
-    if not c.connect():
-        print("FATAL: MCP initialize failed (gateway/key).", file=sys.stderr)
-        return 2
-
-    prior = load_prior()
+    results = {TICKER: {"analyst": row | None, "congress": list | None}} for each ticker the run reached; None means
+    the request failed (the stored row is kept); a key that is absent means that half was not asked (still fresh).
+    A ticker missing from results was never reached (runtime cap or our own request cap).
+    Every row keeps the time it was really read (analystAt / congressAt). asOf moves only when this run read
+    something; checkedAt is always this run. Before 2026-12-12 asOf was re-stamped on every run, so rows carried
+    over from an earlier run (a used-up daily limit answers nothing) read as fresh.
+    """
     analyst = dict(prior.get("analyst") or {})
     congress = dict(prior.get("congress") or {})
+    analyst_at = dict(prior.get("analystAt") or {})
+    congress_at = dict(prior.get("congressAt") or {})
     errors: dict[str, str] = {}
     ok_a = ok_c = 0
-    t0 = time.monotonic()
-
     for tk in tickers:
-        if time.monotonic() - t0 > MAX_SECONDS:
-            print(f"  [runtime cap {MAX_SECONDS}s hit — remaining tickers keep prior cache]")
-            break
-
-        a = fetch_analyst(c, tk)
-        if a:
-            analyst[tk] = a
-            ok_a += 1
-        else:
-            errors[tk] = errors.get(tk, "") + "analyst;"
-        time.sleep(RATE_SLEEP)
-
-        g = fetch_congress(c, tk)
-        if g is not None:
-            congress[tk] = g            # [] is valid (no trades) — overwrite stale
-            ok_c += 1
-        else:
-            errors[tk] = errors.get(tk, "") + "congress;"
-        time.sleep(RATE_SLEEP)
-        print(f"  {tk:6} analyst={'ok' if a else '—'} congress={len(g) if g is not None else '—'}")
-
-    now = datetime.now(timezone.utc)
-    out = {
-        "asOf": now.isoformat(timespec="seconds"),
-        "generatedMs": int(now.timestamp() * 1000),
+        r = results.get(tk)
+        if r is None:
+            continue
+        at = r.get("at") or {}                   # the minute each half was read; the end of the run when absent
+        if "analyst" in r:                       # a half that was not asked (still fresh) is absent: no error
+            if r["analyst"]:
+                analyst[tk], analyst_at[tk] = r["analyst"], at.get("analyst") or now_iso
+                ok_a += 1
+            else:
+                errors[tk] = errors.get(tk, "") + "analyst;"
+        if "congress" in r:
+            if r["congress"] is not None:
+                congress[tk], congress_at[tk] = r["congress"], at.get("congress") or now_iso      # [] is valid (no trades)
+                ok_c += 1
+            else:
+                errors[tk] = errors.get(tk, "") + "congress;"
+    read_something = bool(ok_a or ok_c)
+    now_ms = int(datetime.fromisoformat(now_iso).timestamp() * 1000)
+    return {
+        "asOf": now_iso if read_something else prior.get("asOf"),
+        "generatedMs": now_ms if read_something else prior.get("generatedMs"),
+        "checkedAt": now_iso,
         "source": "ainvest-mcp",
         "tickers": tickers,
         "analyst": analyst,
+        "analystAt": analyst_at,
         "congress": congress,
+        "congressAt": congress_at,
         "errors": errors,
         "stats": {"analyst_ok": ok_a, "congress_ok": ok_c, "tickers": len(tickers)},
     }
+
+
+def _age_h(iso, now_iso: str) -> float:
+    try:
+        return (datetime.fromisoformat(now_iso) - datetime.fromisoformat(iso)).total_seconds() / 3600
+    except (TypeError, ValueError):              # no time stored, or not a time: treat the row as never read
+        return float("inf")
+
+
+def plan(prior: dict, tickers: list, now_iso: str, min_age_h: float = MIN_AGE_H) -> list:
+    """[(ticker, ask_analyst, ask_congress)] for the rows that are missing or were read more than min_age_h ago."""
+    todo = []
+    for tk in tickers:
+        want_a = tk not in (prior.get("analyst") or {}) or _age_h((prior.get("analystAt") or {}).get(tk), now_iso) >= min_age_h
+        want_c = tk not in (prior.get("congress") or {}) or _age_h((prior.get("congressAt") or {}).get(tk), now_iso) >= min_age_h
+        if want_a or want_c:
+            todo.append((tk, want_a, want_c))
+    return todo
+
+
+def ticker_list(defaults: list, enrich_file: Path = ENRICH_FILE, cap: int = TICKER_CAP) -> list:
+    """The fixed list, then the day's active flow names from the enrichment file, no repeats, at most cap."""
+    out = list(dict.fromkeys(defaults))
+    try:
+        extra = list((json.loads(Path(enrich_file).read_text()).get("tickers") or {}).keys())
+    except (OSError, ValueError, AttributeError):        # no file, not JSON, or not the expected shape
+        extra = []
+    for t in extra:
+        t = str(t).strip().upper()
+        if t.isalnum() and len(t) <= 6 and t not in out:
+            out.append(t)
+    return out[:cap]
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def collect(c, todo: list, sleep=time.sleep, clock=time.monotonic, wall=_utc_now) -> dict:
+    """Ask each planned row. Stops early at the runtime cap or our own request cap; what was read so far is kept.
+    Each half that was asked carries the time it was read under "at" (a run of 40 rows takes about 14 minutes)."""
+    results: dict[str, dict] = {}
+    t0 = clock()
+    for tk, want_a, want_c in todo:
+        if clock() - t0 > MAX_SECONDS:
+            print(f"  [runtime cap {MAX_SECONDS}s hit — remaining tickers keep prior cache]")
+            break
+        r: dict = {"at": {}}
+        try:
+            if want_a:
+                r["analyst"] = fetch_analyst(c, tk)
+                r["at"]["analyst"] = wall()
+                sleep(RATE_SLEEP)
+            if want_c:
+                r["congress"] = fetch_congress(c, tk)
+                r["at"]["congress"] = wall()
+                sleep(RATE_SLEEP)
+        except BudgetExceeded as e:
+            if r["at"]:
+                results[tk] = r
+            print(f"  [our own request limit reached ({e}) — remaining rows keep prior cache]")
+            break
+        results[tk] = r
+        a, g = r.get("analyst"), r.get("congress")
+        print(f"  {tk:6} analyst={'ok' if a else ('—' if want_a else 'fresh')} "
+              f"congress={len(g) if g is not None else ('—' if want_c else 'fresh')}")
+    return results
+
+
+def load_budget(n_rows: int):
+    """The shared budget with a per-run cap sized for this run, or None when it cannot be built."""
+    if Budget is None:
+        return None
+    try:
+        cfg = dict(json.loads(BUDGET_CFG.read_text())["budget"])
+        cfg["calls_per_run"] = n_rows * (RATE_RETRIES + 1) + 4
+        return Budget(cfg, BUDGET_STATE)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"  [shared request budget not loaded ({type(e).__name__}); pacing with RATE_SLEEP only]", file=sys.stderr)
+        return None
+
+
+def main() -> int:
+    env = os.environ.get("AINVEST_CACHE_TICKERS")
+    tickers = [t.strip().upper() for t in env.split(",") if t.strip()] if env else ticker_list(DEFAULT_TICKERS)
+
+    prior = load_prior()
+    now_iso = _utc_now()
+    todo = plan(prior, tickers, now_iso)
+    n_rows = sum(int(a) + int(g) for _, a, g in todo)
+    print(f"{len(tickers)} tickers, {n_rows} rows to read ({len(tickers) * 2 - n_rows} read less than {MIN_AGE_H:g} h ago are kept)")
+    results: dict = {}
+    if todo:
+        key = load_key()
+        c = McpClient(GATEWAY, key, budget=load_budget(n_rows))
+        if not c.connect():
+            print("FATAL: MCP initialize failed (gateway/key).", file=sys.stderr)
+            return 2
+        results = collect(c, todo)
+    else:
+        print("nothing to read: every row was read less than the minimum age ago")
+    out = assemble(prior, tickers, results, _utc_now())
+    ok_a, ok_c = out["stats"]["analyst_ok"], out["stats"]["congress_ok"]
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(out, indent=2, default=str))
     tmp.replace(OUT_PATH)
     print(f"\nwrote {OUT_PATH}  analyst_ok={ok_a}/{len(tickers)} congress_ok={ok_c}/{len(tickers)}")
-    return 0 if (ok_a or ok_c) else 1
+    return 0 if (ok_a or ok_c or not todo) else 1
 
 
 if __name__ == "__main__":
