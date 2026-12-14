@@ -1,31 +1,16 @@
 {
  "meta": {
   "schema_version": 2,
-  "generated_at": "2026-12-07T08:30:07-05:00",
+  "generated_at": "2026-12-14T08:30:07-05:00",
   "source": "astro_sky._build_cache (Swiss Ephemeris)",
   "timezone": "America/New_York",
   "code_hash": "fc8f83d18ad4",
-  "valid_until": "2026-12-14T08:30:07-05:00"
+  "valid_until": "2026-12-21T08:30:07-05:00"
  },
- "generated": "2026-12-07",
- "range_start": "2026-12-06",
- "range_end": "2028-01-10",
+ "generated": "2026-12-14",
+ "range_start": "2026-12-13",
+ "range_end": "2028-01-17",
  "lunations": [
-  {
-   "date_et": "2026-12-08T19:52-05:00",
-   "kind": "new",
-   "lon": 256.9466,
-   "sign": "Sagittarius",
-   "deg": 16,
-   "house": 5,
-   "natal_hits": [
-    {
-     "natal": "Venus",
-     "aspect": "conjunct",
-     "orb": 1.75
-    }
-   ]
-  },
   {
    "date_et": "2026-12-23T20:28-05:00",
    "kind": "full",
@@ -357,6 +342,21 @@
    "deg": 5,
    "house": 6,
    "natal_hits": []
+  },
+  {
+   "date_et": "2028-01-11T23:03-05:00",
+   "kind": "full",
+   "lon": 111.4588,
+   "sign": "Cancer",
+   "deg": 21,
+   "house": 12,
+   "natal_hits": [
+    {
+     "natal": "Mars",
+     "aspect": "conjunct",
+     "orb": 2.41
+    }
+   ]
   }
  ],
  "eclipses": [
@@ -438,36 +438,25 @@
      "orb": 1.42
     }
    ]
+  },
+  {
+   "date_et": "2028-01-11T23:13-05:00",
+   "kind": "lunar",
+   "type": "partial",
+   "lon": 111.563,
+   "sign": "Cancer",
+   "deg": 21,
+   "house": 12,
+   "natal_hits": [
+    {
+     "natal": "Mars",
+     "aspect": "conjunct",
+     "orb": 2.3
+    }
+   ]
   }
  ],
  "stations": [
-  {
-   "date_et": "2026-12-10T18:31-05:00",
-   "body": "Saturn",
-   "kind": "direct",
-   "lon": 7.931,
-   "sign": "Aries",
-   "deg": 7,
-   "house": 9
-  },
-  {
-   "date_et": "2026-12-12T17:17-05:00",
-   "body": "Neptune",
-   "kind": "direct",
-   "lon": 1.6129,
-   "sign": "Aries",
-   "deg": 1,
-   "house": 9
-  },
-  {
-   "date_et": "2026-12-12T19:57-05:00",
-   "body": "Jupiter",
-   "kind": "retrograde",
-   "lon": 147.0246,
-   "sign": "Leo",
-   "deg": 27,
-   "house": 2
-  },
   {
    "date_et": "2027-01-06T06:01-05:00",
    "body": "Chiron",
@@ -647,6 +636,15 @@
    "sign": "Taurus",
    "deg": 0,
    "house": 10
+  },
+  {
+   "date_et": "2028-01-12T03:54-05:00",
+   "body": "Jupiter",
+   "kind": "retrograde",
+   "lon": 177.5121,
+   "sign": "Virgo",
+   "deg": 27,
+   "house": 3
   }
  ],
  "ingresses": [
@@ -1162,6 +1160,15 @@
    "sign": "Aquarius",
    "deg": 0,
    "house": 7
+  },
+  {
+   "date_et": "2028-01-13T02:20-05:00",
+   "body": "Venus",
+   "retro": false,
+   "lon": 330,
+   "sign": "Pisces",
+   "deg": 0,
+   "house": 8
   }
  ],
  "mercury_rx": [
