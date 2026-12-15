@@ -38,8 +38,23 @@ DENY = set(("BUY SELL SPY QQQ DIA IWM AI USD ET EOD PM AM RSI MACD ETF US NY EPS
 # ── bridge helpers ─────────────────────────────────────────────────────────
 def ev(js, timeout=40):
     try:
-        r = subprocess.run([OPENCLI,"browser",S,"eval",js],capture_output=True,text=True,timeout=timeout).stdout
-        m = re.search(r'(\[.*\]|\{.*\})', r, re.S)
+        # opencli 2.x: session is an option, and every result is wrapped as {"ok": true, "data": <value>}
+        r = subprocess.run([OPENCLI,"browser","eval",js,"--session",S],capture_output=True,text=True,timeout=timeout).stdout
+        try:
+            env = json.loads(r)
+        except ValueError:
+            env = None
+        if isinstance(env, dict) and "ok" in env:
+            if env.get("ok") is not True:
+                return None  # bridge offline / page error: caller's empty-guard keeps the old file
+            d = env.get("data")
+            if isinstance(d, str):  # our JS returns JSON.stringify(...)
+                try:
+                    return json.loads(d)
+                except ValueError:
+                    return None
+            return d
+        m = re.search(r'(\[.*\]|\{.*\})', r, re.S)  # opencli 1.x printed the value itself
         return json.loads(m.group(1)) if m else None
     except Exception as e:
         print(f"  eval err: {e}", file=sys.stderr); return None
@@ -47,7 +62,7 @@ def ev(js, timeout=40):
 def opentab(url):
     # navigate the SINGLE bound session tab in place (NOT `tab new` — that spawned
     # one tab per basket, 80+ tabs). `open` reuses the existing tab.
-    subprocess.run([OPENCLI,"browser",S,"open",url],capture_output=True,text=True,timeout=50)
+    subprocess.run([OPENCLI,"browser","open",url,"--session",S],capture_output=True,text=True,timeout=50)
     time.sleep(4.5)
 
 def clean_tickers(syms, cap):
