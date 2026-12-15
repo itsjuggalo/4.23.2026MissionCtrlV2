@@ -23,7 +23,9 @@ from zoneinfo import ZoneInfo
 ET = ZoneInfo("America/New_York")
 RH_TOKEN_FILE = Path.home() / ".openclaw/secrets/robinhood-brokerage-token.txt"
 BASE = "https://api.robinhood.com/"
-_ALLOWED = {"instruments/", "options/instruments/", "marketdata/options/", "marketdata/quotes/"}
+_ALLOWED = {"instruments/", "options/chains/", "options/instruments/", "marketdata/options/", "marketdata/quotes/"}
+# Index options have no equity instrument; Robinhood lists their chains under the index (weekly SPXW under SPX).
+_INDEX_ROOTS = {"SPX", "NDX", "RUT", "VIX", "XSP", "DJX"}
 _OCC = re.compile(r"^([A-Z]{1,6})(\d{6})([CP])(\d{8})$")
 _UUID = re.compile(r"^[0-9a-fA-F-]{36}$")
 # one contract's bars, by instrument UUID only (Mike 2026-10-21: "options do have daily bars")
@@ -86,15 +88,29 @@ def _results(d: dict | None) -> list:
     return [r for r in (d or {}).get("results", []) if isinstance(r, dict)]
 
 
+def _index_chain_id(session, token, root: str) -> str | None:
+    """Chain id for an index option root (SPX, SPXW, VIXW...): options/chains/ under the index, the chain named root."""
+    index = root[:-1] if root.endswith("W") and root[:-1] in _INDEX_ROOTS else root
+    if index not in _INDEX_ROOTS:
+        return None
+    ch = [r for r in _results(_get(session, token, "options/chains/", {"underlying_symbol": index}))
+          if r.get("symbol") == root and _UUID.match(str(r.get("id") or ""))]
+    return ch[0]["id"] if len(ch) == 1 else None
+
+
 def _resolve(session, token, c: dict) -> dict | None:
     if c["occ"] in _ID_CACHE:
         return _ID_CACHE[c["occ"]]
     und = [r for r in _results(_get(session, token, "instruments/", {"symbol": c["symbol"]}))
            if r.get("symbol") == c["symbol"]]
-    if len(und) != 1 or not _UUID.match(str(und[0].get("tradable_chain_id") or "")):
-        return None
+    if len(und) == 1 and _UUID.match(str(und[0].get("tradable_chain_id") or "")):
+        chain_id = und[0]["tradable_chain_id"]
+    else:
+        chain_id = _index_chain_id(session, token, c["symbol"])
+        if chain_id is None:
+            return None
     rows = _results(_get(session, token, "options/instruments/", dict(
-        chain_id=und[0]["tradable_chain_id"], chain_symbol=c["symbol"], state="active",
+        chain_id=chain_id, chain_symbol=c["symbol"], state="active",
         expiration_dates=c["expiry"], strike_price=f"{c['strike']:g}", type=c["kind"])))
     ok = [r for r in rows if r.get("chain_symbol") == c["symbol"]
           and r.get("expiration_date") == c["expiry"] and _num(r.get("strike_price")) == c["strike"]

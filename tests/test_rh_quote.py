@@ -133,3 +133,45 @@ class Bars(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IndexOptions(unittest.TestCase):
+    """Index roots have no equity instrument; their chain is listed under the index (SPXW -> SPX), 2026-12-15."""
+    CH = "33333333-3333-3333-3333-333333333333"
+
+    def setUp(self): rh_quote._ID_CACHE.clear()
+
+    def fake(self, root):
+        ch = self.CH
+        class F(Fake):
+            def get(s, url, params=None, **kw):
+                path = url.replace(rh_quote.BASE, ""); s.urls.append(path)
+                if path == "instruments/":
+                    return R({"results": []})
+                if path == "options/chains/":
+                    s.chain_params = params
+                    return R({"results": [{"id": "44444444-4444-4444-4444-444444444444", "symbol": "SPX"},
+                                          {"id": ch, "symbol": "SPXW"}]})
+                if path == "options/instruments/":
+                    s.ins_params = params
+                    return R({"results": [{"id": IID, "chain_symbol": root, "expiration_date": "2026-12-16",
+                                           "strike_price": "6800.0000", "type": "call", "trade_value_multiplier": "100.0000"}]})
+                if path == "marketdata/options/":
+                    return R({"results": [s.md]})
+                return R({}, 404)
+        return F(md())
+
+    def test_weekly_index_root_resolves_through_the_index_chain(self):
+        s = self.fake("SPXW")
+        q = rh_quote.rh_quotes(["SPXW261216C06800000"], session=s)["SPXW261216C06800000"]
+        self.assertEqual((q["mid"], q["source"]), (5.20, "robinhood"))
+        self.assertEqual(s.chain_params["underlying_symbol"], "SPX")
+        self.assertEqual(s.ins_params["chain_id"], self.CH)          # the SPXW chain, not the SPX monthly one
+        self.assertTrue(set(s.urls) <= rh_quote._ALLOWED)
+
+    def test_unknown_root_with_no_chain_is_absent(self):
+        class F(Fake):
+            def get(s, url, params=None, **kw):
+                s.urls.append(url.replace(rh_quote.BASE, ""))
+                return R({"results": []})
+        self.assertEqual(rh_quote.rh_quotes(["ZZZZ261216C00010000"], session=F(md())), {})
