@@ -259,6 +259,14 @@ def lunar_return(d: date | None = None) -> dict:
     return {"previous": _lunar_chart(prev_jd), "next": _lunar_chart(next_jd)}
 
 
+def lunar_return_today(d: date) -> bool:
+    """True when a lunar return falls on civil date d (ET). lunar_return() anchors its search at
+    noon, so a return before noon is "previous" — checking only "next" missed today's 2:06 AM
+    return and would miss Jan 11 2027 8:07 AM (2026-12-15 review)."""
+    lr = lunar_return(d)
+    return any(str((lr.get(k) or {}).get("when_et", ""))[:10] == d.isoformat() for k in ("previous", "next"))
+
+
 def lunar_return_block(d: date | None = None) -> str:
     d = d or datetime.now(T.ET).date()
     lr = lunar_return(d)
@@ -284,7 +292,7 @@ PHASE_NAMES = ["new", "crescent", "first_quarter", "gibbous", "full", "dissemina
 PHASE_MEANINGS = {
     "new": ("A new cycle is seeded in the dark, its shape not yet visible even to you.",
             "This is a season for planting rather than judging results — trust the impulse before you can defend it."),
-    "crescent": ("Emergence: the new impulse breaks through the surface of the old pattern for the first time, fragile but real.",
+    "crescent": ("Expansion: the new impulse breaks through the surface of the old pattern for the first time, fragile but real.",
                  "Growth here is uneven and effortful — keep pushing through inertia rather than waiting for it to feel easy."),
     "first_quarter": ("A crisis in action: the new direction meets the old structure head-on and something has to give.",
                        "Decisive, sometimes uncomfortable choices made now determine whether the cycle's intention survives contact with the world."),
@@ -429,10 +437,7 @@ if __name__ == "__main__":
     send = "--send" in sys.argv
     if "--send-if-today" in sys.argv:            # monthly lunar-return brief, cron'd daily: send only on the return day
         today = datetime.now(T.ET).date()
-        lr = lunar_return(today)
-        nxt = lr.get("next") or {}
-        when = str(nxt.get("when_et", ""))[:10]
-        if when != today.isoformat():
+        if not lunar_return_today(today):
             sys.exit(0)
         send = True
     cmd = args[0] if args else "phase"

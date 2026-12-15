@@ -48,8 +48,13 @@ def score(d: datetime) -> tuple[int, list[str]]:
         elif h["aspect"] in ("square", "opposite"):
             s -= 1.0 * w; why.append(f"− {h['t']} {h['aspect']} {h['n']}")
         else:
-            s += (0.3 if h["t"] in ("Venus", "Jupiter", "Sun") else -0.4) * w
-            why.append(f"{'+' if h['t'] in ('Venus', 'Jupiter', 'Sun') else '−'} {h['t']} conjunct {h['n']}")
+            # conjunctions follow astro_events._tone (2026-12-15): benefic +, hard planets −,
+            # Moon/Mercury/Ceres/Juno… neutral — was −0.4, so "Moon conjunct Moon" read as
+            # challenging here while the Threads line in the same send counted it neutral.
+            if h["t"] in ("Venus", "Jupiter", "Sun"):
+                s += 0.3 * w; why.append(f"+ {h['t']} conjunct {h['n']}")
+            elif h["t"] in ("Saturn", "Mars", "Pluto", "Uranus", "Neptune", "Chiron"):
+                s -= 0.4 * w; why.append(f"− {h['t']} conjunct {h['n']}")
     tr = T.transits(d)
     if tr["Mercury"]["rx"]:
         s -= 1.0; why.append("− Mercury retrograde")
@@ -83,6 +88,8 @@ def lookahead_block(days: int, d: datetime | None = None, compact: bool = False)
         fit = lambda *a, **k: ""  # noqa: E731
     lines = [f"📅 NEXT {days} DAYS — transits to your chart (slow bodies first)", ""]
     seen, best_day, best_n, qual = set(), None, -1, []
+    # 2026-12-15: seed with yesterday's hits so day 1 doesn't tag months-old transits "← new"
+    seen.update((h["t"], h["n"], h["aspect"]) for h in day_hits(d - timedelta(days=1)))
     for i in range(days):
         dd = d + timedelta(days=i)
         hits = day_hits(dd)
@@ -102,16 +109,18 @@ def lookahead_block(days: int, d: datetime | None = None, compact: bool = False)
             lines.append(f"{dd:%a %b %-d} · quality {n}/10")
             for h in new[:3]:
                 name = f"{h['t']} {h['aspect']} natal {h['n']}"
-                lab = fit(h["t"], h["n"], dd.date()).split(":")[0]
+                lab = fit(h["t"], h["n"], dd.date(), h["aspect"]).split(":")[0]
                 lines.append(f"  {GLYPH[h['aspect']]} {name}" + (f" — {lab}" if lab and lab.lower() != name.lower() else ""))
             continue
         lines.append(f"{dd:%a %b %-d} · quality {n}/10")
         for h in hits[:4]:
             key = (h["t"], h["n"], h["aspect"])
             tag = "" if key in seen else " ← new"
-            seen.add(key)
-            f = fit(h["t"], h["n"], dd.date())
+            f = fit(h["t"], h["n"], dd.date(), h["aspect"])
             lines.append(f"  {GLYPH[h['aspect']]} {h['t']} {h['aspect']} natal {h['n']} (orb {h['orb']}°){tag}" + (f" — {f.split(':')[0]}" if f else ""))
+        if len(hits) > 4:
+            lines.append(f"  … +{len(hits) - 4} more in orb")
+        seen.update((h["t"], h["n"], h["aspect"]) for h in hits)     # all hits, not only the 4 shown
     if compact and qual:
         top = sorted(qual, key=lambda x: (-x[0], x[1]))[:3]
         low = sorted(qual, key=lambda x: (x[0], x[1]))[:3]

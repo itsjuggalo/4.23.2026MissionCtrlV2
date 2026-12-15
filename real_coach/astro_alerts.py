@@ -85,7 +85,13 @@ def main() -> int:
         sent = {}
     items = [(u, t) for u, t in due(now, win, 0 if dry else 65) if u not in sent and u != "err"]
     if not items:
-        print("nothing due"); return 0
+        if dry:   # the /alerts command: a real answer, not a bare "nothing due" (2026-12-15 — the nightly
+                  # verifier read the bare string as a broken command and would text a false alarm)
+            print(f"🔕 Nothing goes exact in the next {win // 60}h (from {now:%-I:%M %p} ET) — "
+                  f"/timeline shows what's ahead, /moon the Moon's next contacts.")
+        else:
+            print("nothing due")
+        return 0
     msg = "\n\n".join(t for _, t in items)
     try:                                          # 📖 plain + esoteric meaning of each term mentioned
         key = lex.esoteric_key(msg)

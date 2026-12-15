@@ -42,7 +42,14 @@ CANON = {  # the card every reading and the persona carry — sign + Placidus ho
 }
 
 
+OWN = r"mike['’]?s|my|his"
+MON_RX = r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+
+
 def norm_body(b: str) -> str:
+    if b.upper() in ("MC", "ASC", "DSC"):          # re.I matches "MOON IN PISCES" → "Moon"
+        return b.upper()
+    b = b.title()
     return ANGLE_ALIAS.get(b, b)
 
 
@@ -54,14 +61,30 @@ NB = rf"(?:(?!\b{BODY_NC}\b)[^.\n])"     # any char except a sentence break or a
 def claims(text: str) -> list[dict]:
     out = []
     # 1. "<qualifier> Body at/in 12° Sign"  or  "Body in Sign"
-    for m in re.finditer(rf"\b(natal|progressed|transiting|your|p)?\s*{BODY_RX}\s+(?:is\s+)?(?:in|at)\s+(?:(\d{{1,2}})\s*°\s*)?{SIGN_RX}", text, re.I):
-        q, body, deg, sign = m.group(1), norm_body(m.group(2)), m.group(3), m.group(4).title()
-        out.append({"kind": "sign", "q": (q or "").lower(), "body": body, "deg": int(deg) if deg else None, "sign": sign, "text": m.group(0)})
-    # 2. "Body ... your 7th (house)"  — nearest body before the ordinal
-    for m in re.finditer(rf"\b(natal|progressed|transiting|p)?\s*{BODY_RX}\b{NB}{{0,45}}?\b(?:your|the|his|my)\s+(\d{{1,2}})(?:st|nd|rd|th)\b", text, re.I):
-        q, body, house = m.group(1), norm_body(m.group(2)), int(m.group(3))
-        if 1 <= house <= 12:
-            out.append({"kind": "house", "q": (q or "").lower(), "body": body, "house": house, "text": m.group(0)})
+    # 2026-12-15: degree may be written without ° ("Venus at 18 Sagittarius") — was skipped entirely
+    # 2026-12-15 review: minutes too ("28°42′ Sagittarius" — the bot's own format was never parsed);
+    # "Mike's/my/his" = natal like "your"
+    for m in re.finditer(rf"\b(natal|progressed|transiting|your|{OWN}|p)?\s*{BODY_RX}\s+(?:is\s+)?(?:in|at)\s+(?:(\d{{1,2}})\s*(?:°|deg(?:rees?)?)?\s*(?:(\d{{1,2}})\s*[′'’]\s*)?)?{SIGN_RX}", text, re.I):
+        q, body, deg, mins, sign = _q(m.group(1)), norm_body(m.group(2)), m.group(3), m.group(4), m.group(5).title()
+        out.append({"kind": "sign", "q": q, "body": body, "sign": sign, "text": m.group(0),
+                    "deg": (int(deg) + (int(mins) / 60 if mins else 0)) if deg else None, "mins": bool(mins)})
+    # 1b. "your Leo Moon", "Sagittarius Sun", "Leo rising"
+    for m in re.finditer(rf"\b(natal|your|{OWN})?\s*{SIGN_RX}\s+(rising|ascendant|{BODY_NC})\b", text, re.I):
+        body = "ASC" if m.group(3).lower() in ("rising", "ascendant") else norm_body(m.group(3).title() if m.group(3).lower() not in ("mc", "asc", "dsc") else m.group(3).upper())
+        out.append({"kind": "sign", "q": "natal" if body == "ASC" else _q(m.group(1)), "body": body,
+                    "sign": m.group(2).title(), "deg": None, "mins": False, "text": m.group(0)})
+    # 1c. "Saturn has moved into Pisces" / "is now in" — a claim about the sky today
+    for m in re.finditer(rf"\b{BODY_RX}\s+(?:has\s+(?:now\s+)?(?:moved\s+into|entered)|is\s+now\s+in|now\s+in)\s+{SIGN_RX}", text, re.I):
+        out.append({"kind": "sign", "q": "transiting", "body": norm_body(m.group(1)), "sign": m.group(2).title(),
+                    "deg": None, "mins": False, "text": m.group(0)})
+    # 2. "Body ... your 7th (house)"  — nearest body before the ordinal. "your Sun" = natal
+    #    (2026-12-15: an unqualified match also accepted the transit/progressed house, so
+    #    "Your Sun is in the 5th house" passed because the transiting Sun was in the 5th)
+    for m in re.finditer(rf"\b(natal|progressed|transiting|your|{OWN}|p)?\s*{BODY_RX}\b{NB}{{0,45}}?\b(?:your|the|his|my)\s+(\d{{1,2}})(?:st|nd|rd|th)\b", text, re.I):
+        q, body, house = _q(m.group(1)), norm_body(m.group(2)), int(m.group(3))
+        # "Juno crosses into your 8th" / "enters Pisces (your 8th)" describe a FUTURE ingress, not today
+        if 1 <= house <= 12 and not re.search(r"(?i)\b(enter|cross|mov(?:e|es|ing) into|back(?:s)? into|ingress)", m.group(0)):
+            out.append({"kind": "house", "q": q, "body": body, "house": house, "text": m.group(0)})
     # 3. "Body <aspect> (natal) Body"
     for m in re.finditer(rf"\b(transiting|natal|progressed|p)?\s*{BODY_RX}\b{NB}{{0,30}}?\b{ASP_RX}\b{NB}{{0,25}}?\b(natal|your|progressed|transiting)?\s*{BODY_RX}\b", text, re.I):
         out.append({"kind": "aspect", "q1": (m.group(1) or "").lower(), "a": norm_body(m.group(2)),
@@ -73,7 +96,41 @@ def claims(text: str) -> list[dict]:
     rx_text = re.sub(r"\bturns (retrograde|direct)\b", "stations", rx_text)   # a station line, not a state claim
     for m in re.finditer(rf"\b(natal|progressed)?\s*{BODY_RX}\b{NB}{{0,20}}?\b(retrograde|℞|rx)\b", rx_text, re.I):
         out.append({"kind": "rx", "q": (m.group(1) or "").lower(), "body": norm_body(m.group(2)), "text": m.group(0)})
+    # 5. "Jupiter is direct" (2026-12-15: never checked; Jupiter was retrograde)
+    for m in re.finditer(rf"\b{BODY_RX}\b{NB}{{0,12}}?\b(?:is|now|currently|still)\s+(?:moving\s+)?direct\b", rx_text, re.I):
+        out.append({"kind": "direct", "body": norm_body(m.group(1)), "text": m.group(0)})
+    # 6. dated exact claims: "Uranus trine natal Ceres goes exact on Dec 28"
+    for m in re.finditer(rf"\b{BODY_RX}\b{NB}{{0,30}}?\b{ASP_RX}\b{NB}{{0,25}}?\b(?:natal|your)?\s*{BODY_RX}\b[^.\n]{{0,40}}?\b(?:exact|peaks?|perfects?)\b[^.\n]{{0,12}}?\b{MON_RX}\.?\s+(\d{{1,2}})\b", text, re.I):
+        out.append({"kind": "date", "a": norm_body(m.group(1)), "asp": ASP_NORM[m.group(2)[:4].lower()],
+                    "b": norm_body(m.group(3)), "mon": m.group(4)[:3].title(), "day": int(m.group(5)), "text": m.group(0)})
     return out
+
+
+def _q(q: str | None) -> str:
+    q = (q or "").lower()
+    return "your" if q in ("my", "his", "mike's", "mikes", "mike’s") else q
+
+
+def _dated_exacts(a: str, b: str, asp: str) -> list[date]:
+    """Exact dates for transit a → natal b from the cached timeline (no rebuild) + live passes."""
+    out = []
+    try:
+        tl = json.loads((Path(__file__).resolve().parent / "astro_timeline.json").read_text())["events"]
+        for e in tl:
+            if e.get("aspect") == asp and {e.get("moving_body"), e.get("target_body")} == {a, b} and e.get("local_date"):
+                out.append(date.fromisoformat(e["local_date"]))
+    except Exception:
+        pass
+    try:
+        import astro_events as E
+        for e in E.current_transits(None):
+            if e.get("aspect") == asp and {e["moving_body"], e["target_body"]} == {a, b}:
+                for ps in e.get("passes") or []:
+                    if ps.get("exact_at_local"):
+                        out.append(datetime.fromisoformat(ps["exact_at_local"]).date())
+    except Exception:
+        pass
+    return sorted(set(out))
 
 
 def verify_claims(text: str, when: datetime | None = None) -> list[dict]:
@@ -96,29 +153,38 @@ def verify_claims(text: str, when: datetime | None = None) -> list[dict]:
                 cands.append(("transit", tr[c["body"]]))
             if c["q"] in ("progressed", "p", "") and c["body"] in pr:
                 cands.append(("progressed", pr[c["body"]]))
+            tol = 1.0 if c.get("mins") else 1.5
             for label, v in cands:
-                if v and v["sign"] == c["sign"] and (c["deg"] is None or abs(v["deg_f"] - c["deg"]) <= 1.5):
+                if v and v["sign"] == c["sign"] and (c["deg"] is None or abs(v["deg_f"] - c["deg"]) <= tol):
                     ok = True
             truth = "; ".join(f"{l} {c['body']} {v['deg']}° {v['sign']}" for l, v in cands if v)
         elif c["kind"] == "house":
             cands = []
-            if c["q"] in ("natal", "") and c["body"] in nat:
+            if c["q"] in ("natal", "your", "") and c["body"] in nat:
                 cands.append(("natal", nat[c["body"]]))
             if c["q"] in ("transiting", "") and c["body"] in tr:
                 cands.append(("transit", tr[c["body"]]))
             if c["q"] in ("progressed", "p", "") and c["body"] in pr:
                 cands.append(("progressed", pr[c["body"]]))
+            # a sign named in the same claim pins the frame ("Venus at 18 Sagittarius in your 7th"
+            # is natal Venus — don't let progressed Venus in Capricorn/7th rescue it)
+            sm = re.search(SIGN_RX, c["text"], re.I)
+            if sm:
+                pinned = [(l, v) for l, v in cands if v and v["sign"] == sm.group(1).title()]
+                cands = pinned or cands
             ok = any(v["house"] == c["house"] for _, v in cands)
             truth = "; ".join(f"{l} {c['body']} in your {T.ordinal(v['house'])}" for l, v in cands)
         elif c["kind"] == "aspect":
             a, b, asp = c["a"], c["b"], c["asp"]
             # transit a → natal b (or reversed wording), wide orb
             ok = any((h["t"] == a and h["n"] == b or h["t"] == b and h["n"] == a) and h["aspect"] == asp for h in wide)
-            # natal-to-natal
-            if not ok and a in nat and b in nat:
+            # natal-to-natal — never for a claim worded as transiting/progressed, and never a body to
+            # itself (2026-12-15: "Transiting Jupiter conjunct your natal Jupiter" passed at 0°)
+            moving = {c["q1"], c["q2"]} & {"transiting", "progressed", "p"}
+            if not ok and not moving and a != b and a in nat and b in nat:
                 ok = abs(T.angle(nat[a]["lon"], nat[b]["lon"]) - T.ASPECTS[asp]) <= 8
             # progressed a → natal b
-            if not ok and a in pr and b in nat:
+            if not ok and "transiting" not in moving and a in pr and b in nat:
                 ok = abs(T.angle(pr[a]["lon"], nat[b]["lon"]) - T.ASPECTS[asp]) <= 2
             # an exact hit within ±60 days
             if not ok:
@@ -126,8 +192,32 @@ def verify_claims(text: str, when: datetime | None = None) -> list[dict]:
                     if abs((date.fromisoformat(h["date"]) - when.date()).days) <= 60 and \
                        f"{a} exactly {asp} natal {b}" in h["what"]:
                         ok = True; break
+            # an exact hit within ±30 days in the cached timeline (any frame: "square your progressed Moon")
+            if not ok and any(abs((d0 - when.date()).days) <= 30 for d0 in _dated_exacts(a, b, asp)):
+                ok = True
             near = [h for h in wide if {h["t"], h["n"]} == {a, b}]
             truth = "; ".join(f"transit {h['t']} {h['aspect']} natal {h['n']} (orb {h['orb']}°)" for h in near) or f"no {a}–{b} aspect in orb today"
+        elif c["kind"] == "direct":
+            v = tr.get(c["body"])
+            if v is None:
+                continue
+            ok = not v["rx"]
+            truth = f"{c['body']} is {'retrograde' if v['rx'] else 'direct'}"
+        elif c["kind"] == "date":
+            ds = _dated_exacts(c["a"], c["b"], c["asp"])
+            if not ds:
+                continue                               # nothing to check it against — no verdict
+            mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].index(c["mon"]) + 1
+            cands = []
+            for y in (when.year - 1, when.year, when.year + 1):
+                try:
+                    cands.append(date(y, mon, c["day"]))
+                except ValueError:
+                    pass
+            claimed = min(cands, key=lambda x: abs((x - when.date()).days)) if cands else None
+            ok = bool(claimed) and any(abs((d0 - claimed).days) <= 1 for d0 in ds)
+            near = [d0 for d0 in ds if abs((d0 - when.date()).days) <= 400]
+            truth = f"{c['a']} {c['asp']} natal {c['b']} is exact " + (", ".join(f"{d0:%b %-d %Y}" for d0 in near) or "outside ±400 days")
         elif c["kind"] == "rx":
             v = tr.get(c["body"]) if c["q"] == "" else (nat if c["q"] == "natal" else pr).get(c["body"])
             ok = bool(v and v["rx"]) if c["body"] not in ("Sun", "Moon") else False
@@ -181,7 +271,9 @@ def check_horizons() -> list[str]:
         import requests
     except ImportError:
         return []
-    ids = {"Sun": "10", "Moon": "301", "Mars": "499", "Jupiter": "599", "Saturn": "699", "Uranus": "799"}
+    ids = {"Sun": "10", "Moon": "301", "Mars": "499", "Jupiter": "599", "Saturn": "699", "Uranus": "799",
+           # 2026-12-15: the asteroid layer drives daily lines too (Chiron□ASC, Uranus△Ceres) — NASA small-body ids
+           "Chiron": "2060;", "Ceres": "1;", "Juno": "3;"}
     now = datetime.now(T.ET).replace(second=0, microsecond=0)
     from datetime import timezone as _tz
     u = now.astimezone(_tz.utc)

@@ -134,7 +134,9 @@ def current_hour(now: datetime | None = None) -> dict | None:
 
 
 def hours_block(d: date | None = None) -> str:
-    d = d or datetime.now(T.ET).date()
+    if d is None:                                   # before sunrise the current planetary day is yesterday's
+        now = datetime.now(T.ET)
+        d = now.date() if now >= _rise_set(now.date())[0] else now.date() - timedelta(days=1)
     hrs = planetary_hours(d)
     lines = [f"🕰 PLANETARY HOURS — {d:%a %b %-d} (Dunedin FL) · day ruler {DAY_RULER[d.weekday()]}"]
     lines += lex.entry_lines(f"Planetary day {DAY_RULER[d.weekday()]}")
@@ -153,8 +155,10 @@ def daily_line(now: datetime | None = None) -> str:
     p = profection(now.date())
     h = current_hour(now)
     f = firdaria(now.date())
+    # the planetary day runs sunrise→sunrise: before today's sunrise it is still yesterday's ruler
+    pday = now.date() if now >= _rise_set(now.date())[0] else now.date() - timedelta(days=1)
     return (f"⏳ Profection: {T.ordinal(p['house'])}-house year ({p['sign']}), lord {p['lord']} · month: {T.ordinal(p['month_house'])} house · "
-            f"day ruler {DAY_RULER[now.weekday()]}" + (f", hour {h['ruler']}" if h else "")
+            f"day ruler {DAY_RULER[pday.weekday()]}" + (f", hour {h['ruler']}" if h else "")
             + f"\n   Firdaria: {f['major']} period, {f['sub']} sub-period (tropical, whole-sign by convention)")
 
 

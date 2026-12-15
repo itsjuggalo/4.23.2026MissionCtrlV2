@@ -221,7 +221,15 @@ def when_label(e: dict, today: date | None = None, with_time: bool = True) -> st
     """'today 3:40 PM' / 'yesterday 3:40 PM' / 'Feb 17 2027 11:51 PM' — always from the localized instant."""
     today = today or T.today_local()
     if not e.get("exact_at_local"):
-        return e.get("local_date") or e.get("date") or ""
+        # date-only events (solar arcs, progressions): readable day, never raw ISO (2026-12-15: "2026-12-21")
+        iso = e.get("local_date") or e.get("date") or ""
+        try:
+            dd = date.fromisoformat(iso[:10])
+        except ValueError:
+            return iso
+        n = (dd - today).days
+        return {0: "today", -1: "yesterday", 1: "tomorrow"}.get(n) or (
+            dd.strftime("%a %b %-d") if dd.year == today.year else dd.strftime("%b %-d %Y"))
     raw = datetime.fromisoformat(e["exact_at_local"])
     t = T.round_minute(raw)
     if t.date() != raw.date():          # review A10: 23:59:40 stays on its local_date (shown 11:59 PM)
@@ -236,10 +244,10 @@ def when_label(e: dict, today: date | None = None, with_time: bool = True) -> st
 
 
 # ── live transits (what is in orb NOW) ────────────────────────────────────────
-def _svehla_fit(t: str, n: str, d: date) -> str:
+def _svehla_fit(t: str, n: str, d: date, aspect: str | None = None) -> str:
     try:
         import svehla
-        return svehla.fit_for(t, n, d)
+        return svehla.fit_for(t, n, d, aspect)
     except Exception:
         return ""
 
@@ -370,7 +378,7 @@ def current_transits(when: datetime | None = None, with_passes: bool = True) -> 
                     ym = motion_state(t, yj, pt)
                     if ym != motion and motion != "exact":
                         e["changed"] = f"was {ym} yesterday, now {motion}"
-                e["svehla_fit"] = _svehla_fit(t, n, today)
+                e["svehla_fit"] = _svehla_fit(t, n, today, asp)
                 events.append(e)
     # the ASC–DSC axis is one point: drop "X opposite ASC" when "X conjunct DSC" is present
     dsc = {e["moving_body"] for e in events if e["target_body"] == "DSC" and e["aspect"] == "conjunct"}

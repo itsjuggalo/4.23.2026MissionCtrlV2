@@ -229,7 +229,7 @@ def main() -> int:
             out.append(f"{h['glyph']} Transiting {h['t']} ({sign_deg(trans[h['t']]['lon'])}, your {ordinal(th)}) "
                        f"{h['aspect']} natal {h['n']} ({sign_deg(natal[h['n']])}) · orb {h['orb']:.2f}° · {e['motion']}")
             out.append(lex.explain_hit(h, trans[h["t"]]["lon"], natal[h["n"]], asc, full=True))
-            fit = svehla.fit_for(h["t"], h["n"], now_et.date())
+            fit = svehla.fit_for(h["t"], h["n"], now_et.date(), h.get("aspect"))
             if fit:
                 out.append(f"Svehla's thread: {fit}.")
             out.append("")
@@ -247,16 +247,20 @@ def main() -> int:
     if hits:
         lines.append("")
         lines.append("⚡ What's live, ranked (why: /full):" if not args.full else "⚡ What's live, ranked by importance:")
+        n_detail = 0
         for h in top:
             e = h["event"]
             lines.append(hit_line(e, trans, natal, now_et, digest=not args.full))
             detail = e["lifecycle"] in ("NEW", "EXACT") or (args.full and hits.index(h) < 3)
+            if detail and not args.full:          # digest: at most 3 long reads (ADD-friendly; Dec 19 had 5)
+                detail = n_detail < 3
+                n_detail += detail
             if detail:     # the long read only on entry / exact day (Mike: describe change, not reprint)
                 block = lex.explain_hit(h, trans[h["t"]]["lon"], natal[h["n"]], asc)
                 if not args.full:
                     block = "\n".join(ln for ln in block.split("\n") if ln.startswith("In plain terms:"))
                 lines.append("   " + block.replace("\n", "\n   "))
-                fit = svehla.fit_for(h["t"], h["n"], now_et.date())
+                fit = svehla.fit_for(h["t"], h["n"], now_et.date(), h.get("aspect"))
                 if fit:
                     lines.append(f"   ↳ Svehla: {fit}.")
             if args.full:
@@ -294,7 +298,8 @@ def main() -> int:
             if v["is_voc_now"] or vs.date() == now_et.date():
                 al = [(f"🌫 Moon void-of-course now → {vi:%-I:%M %p} ET" if v["is_voc_now"] else
                        f"🌫 Moon void-of-course {vs:%a %-I:%M %p} → {vi:%a %-I:%M %p} ET")
-                      + " — finish things, start nothing big."] + list(al or [])
+                      + " — finish things, start nothing big."] + \
+                     [a for a in (al or []) if "void-of-course" not in a]   # 2026-12-15: was printed twice
         except Exception:
             pass
         if al:
@@ -401,7 +406,10 @@ LIFE = {"EXACT": "EXACT TODAY", "NEW": "NEW", "BUILDING": "building", "SEPARATIN
 
 def _select_top(hits: list) -> list:
     """The digest's hit list: top DIGEST_HITS by priority + (max 2) lower-ranked NEW/EXACT events."""
-    return hits[:DIGEST_HITS] + [h for h in hits[DIGEST_HITS:] if h["event"]["lifecycle"] in ("NEW", "EXACT")][:2]
+    # extras exclude the transiting Moon (2026-12-15): it lasts hours and already leads the message;
+    # on Dec 19 "Moon square ASC" took a slot while weeks-long Chiron square ASC dropped out
+    return hits[:DIGEST_HITS] + [h for h in hits[DIGEST_HITS:] if h["event"]["lifecycle"] in ("NEW", "EXACT")
+                                 and h["event"]["moving_body"] != "Moon"][:2]
 
 
 def digest_keys(now_et=None) -> set:
@@ -430,10 +438,21 @@ _NOUN = {"Sun": "your sense of self", "Moon": "your feelings", "Mercury": "your 
          "MC": "your career", "DSC": "your partners", "IC": "home"}
 
 
+_PLURAL = {"your feelings", "your partners"}      # subject-verb agreement ("feelings fuse", not "fuses")
+_VERB_PL = {"conjunct": "fuse with", "sextile": "open a door for", "square": "pressure",
+            "trine": "ease", "opposite": "pull against"}
+
+
 def _gist(e: dict) -> str:
     """Short plain gist for the digest (C8): 'growth eases your career'."""
-    t, n = (_NOUN.get(x, x) for x in (e["moving_body"], e["target_body"]))
-    return f"{t[0].upper() + t[1:]} {_VERB.get(e['aspect'], e['aspect'])} {n}"
+    tb, nb, a = e["moving_body"], e["target_body"], e["aspect"]
+    if tb == nb:                                   # 2026-12-15: was "Your feelings fuses with your feelings"
+        if a == "conjunct":
+            return f"{tb} return: {_NOUN.get(tb, tb)} reset to the birth pattern"
+        return f"Transiting {tb} {_VERB.get(a, a)} your natal {nb}"
+    t, n = (_NOUN.get(x, x) for x in (tb, nb))
+    verb = (_VERB_PL if t in _PLURAL else _VERB).get(a, a)
+    return f"{t[0].upper() + t[1:]} {verb} {n}"
 
 
 def _long_day(iso: str) -> str:

@@ -413,39 +413,45 @@ def exact_block(d: date | None = None, n: int = 12) -> str:
 # Maps a transit/natal pairing to the thread of Svehla's reading it belongs to, so every
 # daily aspect and exact hit is explained in HIS terms, not left as a bare degree.
 FIT_RULES = [
-    # (transit bodies, natal points, window-id prefix, how Svehla framed it)
-    ({"Saturn"}, {"MC", "Mars", "Apollon", "Jupiter", "Uranus", "Neptune"}, "saturn-",
+    # (transit bodies, natal points, aspects (None = any), window-id prefix OWNED BY THE MOVING BODY
+    #  (None = no window of its own), how Svehla framed it)
+    # 2026-12-15 review: rules used to match on body names only and borrow another body's window —
+    # "Mercury trine MC" got Saturn-on-MC's "(active window)" (+2 rank), "Uranus–Sun" read "your
+    # Sagittarius 5th-house voice" (Sun is Scorpio 4th), "Chiron–Moon" read "Chiron opposite your Sun".
+    ({"Saturn"}, {"MC", "Mars", "Apollon", "Jupiter", "Uranus", "Neptune"}, None, "saturn-",
      "Saturn on your Midheaven / the Mars t-square: the 'settle career loose ends, build the foundation' thread. Discipline beats swings here"),
-    ({"Saturn"}, {"Juno"}, "juno-",
+    ({"Saturn"}, {"Juno"}, None, None,
      "Saturn square natal Juno: work and authority stress leaking into the relationship — the thread behind the Juno-on-Descendant tension"),
-    ({"Juno"}, {"DSC", "ASC", "Mars", "Juno"}, "juno-",
+    ({"Juno"}, {"DSC", "ASC", "Mars", "Juno"}, None, "juno-",
      "Juno on your Descendant: loyalty, fairness, the household contract. Boundaries and equal load are the fix he named"),
-    ({"Jupiter"}, {"Venus", "Sun", "Moon", "MC", "Apollon", "Jupiter", "Chiron"}, "jupiter-",
+    ({"Jupiter"}, {"Venus", "Sun", "Moon", "MC", "Apollon", "Jupiter", "Chiron"}, None, "jupiter-",
      "Jupiter's 'controlled expansion': grow income while managing resources securely. Expansion favors what you already built"),
-    ({"Uranus"}, {"Hades"}, "uranus-hades",
+    ({"Uranus"}, {"Hades"}, None, "uranus-hades",
      "Uranus on natal Hades: no impulsive money moves; the clearing-and-fresh-start transit"),
-    ({"Uranus"}, {"Mercury", "Venus", "Sun"}, "saturn-",
+    ({"Uranus"}, {"Mercury", "Venus"}, None, None,
      "Uranus rewiring your Sagittarius 5th-house voice — the 'find your unique groove' Uranian undertone of the whole reading"),
-    ({"Chiron"}, {"Sun", "Moon", "Chiron"}, "chiron-",
+    ({"Chiron"}, {"Sun"}, {"opposite"}, "chiron-sun",
      "Chiron opposite your Sun: financial security and ego in how you relate — the gift in the wound"),
-    ({"Pluto", "Venus", "Ceres"}, {"Ceres"}, "venus-ceres",
+    ({"Pluto", "Venus", "Ceres"}, {"Ceres"}, None, None,
      "Ceres: self-care, seeking care from someone brilliant, and fair compensation for what you do"),
-    ({"Venus", "Ceres", "Moon"}, {"Venus", "Juno", "DSC", "Saturn"}, "pvenus-",
-     "The progressed-Venus thread: partner as friend, structure with freedom, partnerships that pay"),
-    ({"Mars", "Sun", "Mercury"}, {"MC", "Mars"}, "saturn-",
+    ({"Venus", "Ceres", "Moon"}, {"Venus", "Juno", "DSC", "Saturn"}, None, None,
+     "Echoes the progressed-Venus thread: partner as friend, structure with freedom, partnerships that pay"),
+    ({"Mars", "Sun", "Mercury"}, {"MC", "Mars"}, None, None,
      "Mars rules your Midheaven: 'take action' on career — the Square of Hercules wants a move, not a mood"),
-    ({"Moon", "Sun", "Mercury", "Venus", "Mars"}, {"Sun", "Pluto"}, "pmoon-",
+    ({"Moon", "Sun", "Mercury", "Venus", "Mars"}, {"Sun", "Pluto"}, None, None,
      "Your Scorpio 4th-house core: security and intensity — the same nerve the progressed Moon is pressing on money"),
 ]
 
 
-def fit_for(tname: str, nname: str, d: date | None = None) -> str:
-    """One line tying a transit→natal pairing to Svehla's reading; empty if it doesn't map."""
+def fit_for(tname: str, nname: str, d: date | None = None, aspect: str | None = None) -> str:
+    """One line tying a transit→natal pairing to Svehla's reading; empty if it doesn't map.
+    "(active window)" (worth +2 in astro_events ranking) only when the live window belongs to the
+    moving body itself. A rule restricted to certain aspects never fires when the aspect is unknown."""
     d = d or today_et()
     act = {w["id"] for w in active(d)}
-    for tb, npts, prefix, text in FIT_RULES:
-        if tname in tb and nname in npts:
-            live = any(a.startswith(prefix) for a in act)
+    for tb, npts, asps, prefix, text in FIT_RULES:
+        if tname in tb and nname in npts and (asps is None or aspect in asps):
+            live = bool(prefix) and any(a.startswith(prefix) for a in act)
             return text + (" (active window)" if live else "")
     return ""
 
@@ -463,7 +469,8 @@ def fit_for_exact(what: str, d: date | None = None) -> str:
     for tname in T_BODY:
         if what.startswith(f"Transiting {tname} exactly"):
             nname = what.split("natal ")[-1]
-            return fit_for(tname, nname, d)
+            asp = what.split(" exactly ", 1)[1].split(" ", 1)[0] if " exactly " in what else None
+            return fit_for(tname, nname, d, asp)
     if what.startswith("Progressed Moon enters"):
         return "Progressed Moon changing sign/house: the emotional-security focus shifts — he read this as the material-security thread moving from evaluation into the 11th (income from vocation)"
     if what.startswith("Progressed Venus enters Aquarius"):

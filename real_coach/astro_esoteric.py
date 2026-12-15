@@ -112,7 +112,8 @@ def _soul_climate(when: datetime, events: list[dict]) -> str:
         import astro_timing
         prof = astro_timing.profection(d)
         if prof.get("house") and prof.get("lord"):
-            bits.append(f"A {T.ordinal(prof['house'])}-house profection year, time-lord {prof['lord']}.")
+            art = "An" if prof["house"] in (8, 11) else "A"      # "An 11th-house", "An 8th-house"
+            bits.append(f"{art} {T.ordinal(prof['house'])}-house profection year, time-lord {prof['lord']}.")
     except Exception:
         pass
     # include_context=False: themes must stay tied to `when`, never the real wall-clock "today"
@@ -138,6 +139,8 @@ def _event_block(e: dict, today: date, seen: set[str]) -> list[str]:
     lines = [fact]
 
     tp_eso, np_eso = _first_clause(_planet_eso(t)), _first_clause(_planet_eso(n))
+    if np_eso == tp_eso:                     # same planet (e.g. Moon to natal Moon): say it once
+        np_eso = ""
     if tp_eso or np_eso:
         joined = "; ".join(x for x in (tp_eso, np_eso) if x)
         lines.append(f"Esoterically: {joined}.")
@@ -146,12 +149,17 @@ def _event_block(e: dict, today: date, seen: set[str]) -> list[str]:
     sign_eso, sign_ruler = _sign_eso(sign) if sign else ("", "")
     house_eso = _house_eso(e.get("target_house"))
     if sign_eso or house_eso:
+        # 2026-12-15: name both frames — the sign is the TRANSITING planet's (with its own house),
+        # the house keynote is where the NATAL point sits. Was "Aries … — your 1st house" for
+        # Chiron in Aries (10th) square the ASC, which read as if Aries were in the 1st.
         parts = []
         if sign_eso:
             ruler_bit = f" (esoteric ruler {sign_ruler})" if sign_ruler else ""
-            parts.append(f"{sign}{ruler_bit}: {_first_clause(sign_eso)}")
+            where = f", your {T.ordinal(e['house'])}" if e.get("house") else ""
+            parts.append(f"{t} in {sign}{where}{ruler_bit}: {_first_clause(sign_eso)}")
         if house_eso:
-            parts.append(f"your {T.ordinal(e['target_house'])} house as a field of soul experience: {_first_clause(house_eso)}")
+            parts.append(f"landing on natal {n} in your {T.ordinal(e['target_house'])} house, a field of soul experience: "
+                         f"{_first_clause(house_eso)}")
         lines.append(" — ".join(parts) + ".")
 
     researched = _researched_line(e)

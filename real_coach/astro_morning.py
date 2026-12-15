@@ -71,8 +71,7 @@ def build(force: set[str] | None = None) -> str:
             parts.append(ev)
     try:
         import astro_returns
-        nxt = (astro_returns.lunar_return(today).get("next") or {})
-        if str(nxt.get("when_et", ""))[:10] == today.isoformat() or "lunar" in force:
+        if astro_returns.lunar_return_today(today) or "lunar" in force:
             parts.append(_section("lunar return", lambda: astro_returns.lunar_return_block(today)))
     except Exception as e:
         parts.append(f"(lunar return check unavailable: {e})")

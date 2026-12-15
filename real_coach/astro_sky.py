@@ -19,6 +19,7 @@ CLI:  astro_sky.py [--days N] | astro_sky.py alerts | astro_sky.py voc
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -384,15 +385,23 @@ def _fmt_lunation(e: dict) -> str:
     label = "New Moon" if e["kind"] == "new" else "Full Moon"
     dt = datetime.fromisoformat(e["date_et"])
     return (f"{icon} {label} {dt:%b %-d} at {e['deg']}° {e['sign']}, {_house_line(e['house'])}"
-            f"{_hit_str(e['natal_hits'])}{_researched(label + ' in ' + e['sign'])}")
+            f"{_hit_str(e['natal_hits'])}{_researched(label + ' in ' + e['sign'], e['house'])}")
 
 
-def _researched(key: str) -> str:
-    """' — <plain translation>' from the researched KB, or ''."""
+def _researched(key: str, house: int | None = None) -> str:
+    """' — <plain translation>' from the researched KB, or ''. The per-sign lunation texts name the
+    two houses the SIGN spans ("your 6th-7th houses"); with the event's real Placidus house known,
+    say that one house instead (2026-12-15: a 17° Capricorn New Moon in the 6th read "6th-7th")."""
     try:
         import astro_lexicon as lex
         ent = lex.kb_entry(key)
-        return f" — {ent['translation']}" if ent and ent.get("translation") else ""
+        txt = ent["translation"] if ent and ent.get("translation") else ""
+        if txt and house:
+            def _one(m):
+                a, b = int(m.group(1)), int(m.group(2))
+                return f"{T.ordinal(house)} house" if house in (a, b) else m.group(0)
+            txt = re.sub(r"\b(\d{1,2})(?:st|nd|rd|th)-(\d{1,2})(?:st|nd|rd|th)(?: houses)?", _one, txt)
+        return f" — {txt}" if txt else ""
     except Exception:
         return ""
 
@@ -467,8 +476,8 @@ def daily_alerts(d: date | None = None) -> list[str]:
     start_dt = datetime.fromisoformat(voc["voc_start_et"])
     end_dt = datetime.fromisoformat(voc["ingress_et"])
     if start_dt < day_end and end_dt > day_start:   # VoC window overlaps today at all
-        start_s = start_dt.strftime("%H:%M") if day_start <= start_dt < day_end else start_dt.strftime("%b %-d %H:%M")
-        end_s = end_dt.strftime("%H:%M") if day_start <= end_dt < day_end else end_dt.strftime("%b %-d %H:%M")
+        start_s = start_dt.strftime("%-I:%M %p") if day_start <= start_dt < day_end else start_dt.strftime("%b %-d %-I:%M %p")
+        end_s = end_dt.strftime("%-I:%M %p") if day_start <= end_dt < day_end else end_dt.strftime("%b %-d %-I:%M %p")
         rows.append((voc["voc_start_et"], f"🌙 Moon void-of-course today {start_s} → {end_s} ET"))
     rows.sort(key=lambda r: r[0])
     return [text for _iso, text in rows]

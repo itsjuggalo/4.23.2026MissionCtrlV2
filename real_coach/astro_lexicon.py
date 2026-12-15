@@ -140,9 +140,9 @@ HOUSES = [
     {"is": "beliefs, higher learning, long journeys, meaning",      "eso": "the arrow toward the goal — philosophy that becomes direction",
      "mike": "Aries 9th: your beliefs are fought for, not inherited"},
     {"is": "career, reputation, public standing, authority",        "eso": "spiritual ambition — where the Soul wants to be seen serving",
-     "mike": "Aries MC ruled by Mars: entrepreneurship or a leadership role; Saturn is transiting here until 2030"},
+     "mike": "Aries MC ruled by Mars: entrepreneurship or a leadership role; Saturn transits this house Apr 2027 → 2030"},
     {"is": "friends, networks, groups, income from vocation",       "eso": "the group — Aquarius's house of world service and the future",
-     "mike": "Taurus 11th with Hades (12° Gemini) inside it: your progressed Moon enters here Oct 29 2026 — income from vocation, per Svehla"},
+     "mike": "Taurus 11th with Hades (12° Gemini) inside it: your progressed Moon entered here Oct 29 2026 — income from vocation, per Svehla"},
     {"is": "solitude, the hidden, endings, self-undoing, retreat",  "eso": "the closed room before rebirth — the Soul's storehouse and its blind spot",
      "mike": "Gemini 12th with Juno (11° Cancer) and Mars (23° Cancer) inside it: loyalty and the engine both live just behind the Ascendant"},
 ]
