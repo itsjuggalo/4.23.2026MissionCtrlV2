@@ -41,3 +41,31 @@ def test_changed_failure_pings_again(tmp_path, monkeypatch):
 
 def test_fleet_retired():
     assert C.FLEET == []
+
+
+def _stale_run(tmp_path, monkeypatch, since_open):
+    import os, time
+    log = tmp_path / "decipher.log"
+    log.write_text("ok\n")
+    old = time.time() - 3929 * 60                     # last written Friday's close; Monday 09:30 is the first run
+    os.utime(log, (old, old))
+    monkeypatch.setattr(C, "LATCH", tmp_path / "latches")
+    monkeypatch.setattr(C, "JOBS", [("decipher-main", log, 45, True, False)])
+    monkeypatch.setattr(C, "_gate_ok", lambda *a, **k: (True, "t"))
+    monkeypatch.setattr(C, "_gate_mark", lambda *a, **k: None)
+    monkeypatch.setattr(C, "market_open", lambda: True)
+    monkeypatch.setattr(C, "minutes_since_open", lambda: since_open)
+    sent = []
+    monkeypatch.setattr(C, "ping", lambda m: sent.append(m) or True)
+    C.main()
+    return sent
+
+
+def test_no_stale_alert_at_the_bell_before_the_first_run_of_the_session(tmp_path, monkeypatch):
+    # 09:30:03 Monday: the log still holds Friday's last run (3929 min), the day's first run starts this minute
+    assert _stale_run(tmp_path, monkeypatch, 0.05) == []
+
+
+def test_stale_still_fires_when_the_session_is_older_than_the_limit(tmp_path, monkeypatch):
+    sent = _stale_run(tmp_path, monkeypatch, 120.0)   # 11:30: two runs were due, none landed
+    assert len(sent) == 1 and "stale" in sent[0]

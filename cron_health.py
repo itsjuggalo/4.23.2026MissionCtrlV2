@@ -83,6 +83,23 @@ def market_open():
     return 9 * 60 + 30 <= mins < 16 * 60
 
 
+def minutes_since_open():
+    """Minutes since today's regular-session open (ET), or None when it cannot be told. A market-hours job cannot have
+    run before the bell, so before its first run the previous session's log age is expected, not stale (the 09:30:03
+    'decipher-main stale 3929m' false alarm every Monday)."""
+    now = datetime.now(ET)
+    try:
+        import sys
+        sys.path.insert(0, "/AIWorkWSL/web/missionctrl/pipeline")
+        from market_clock import clock
+        if not clock.is_trading_day(now.date()):
+            return None
+        opened = clock.session_open(now.date())
+    except Exception:
+        opened = now.replace(hour=9, minute=30, second=0, microsecond=0)
+    return max(0.0, (now - opened).total_seconds() / 60)
+
+
 def ping(msg):
     try:
         return subprocess.run(["python3", str(PING), msg], timeout=20).returncode == 0
@@ -191,8 +208,13 @@ def main():
             age_min = (now - log.stat().st_mtime) / 60
             # Staleness — skip for market-hours jobs when the market isn't open.
             if max_age is not None and not (mh and mo is not True):
-                if age_min > max_age:
-                    problems.append(f"stale {age_min:.0f}m (>{max_age}m)")
+                stale_age = age_min
+                if mh:   # only the time since today's bell counts: nothing could have run before it
+                    since = minutes_since_open()
+                    if since is not None:
+                        stale_age = min(age_min, since)
+                if stale_age > max_age:
+                    problems.append(f"stale {stale_age:.0f}m (>{max_age}m)")
             # Error scan — only on recently-active logs (avoid ancient tracebacks).
             if errscan and age_min <= ERRSCAN_FRESH_MIN:
                 try:
