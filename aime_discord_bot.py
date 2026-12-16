@@ -824,6 +824,7 @@ HELP_TEXT = (
     "`/levels <t>` computed levels + menu + hit rates (no AI) · `/dossier <t>` full dossier · `/pick <t>` action card\n"
     "`/flowpicks` ranked flow · `/signals` source liveness\n\n"
     "**🐳 Flow intel (instant, no AI)**\n"
+    "`/lookup <ticker strike+c/p expiry>` one contract (e.g. `soxl 40c 1/15/27`): UW bot cards + FlowGreeks/Firebase prints + live Robinhood quote + OI by session · "
     "`/contracts <ticker|company>` every contract seen across Firebase/flow/UW/scrapers/decipher · "
     "`/intel <t>` one-screen · `/flow [t] [type: all/huge/unusual/repeated/weekly/etf/live/other/fg2/tape] [channel] [min/max premium] [days]` · `/tide` · `/hot` · `/gex <t>` · `/oi <t>` · `/voloi <t>` (vol + OI changes: Robinhood, OCC, flow) · `/analyze <t>` (data pack + separate Claude / Codex / Grok / Rallies.ai reads) · `/iv <t>` · "
     "`/darkpool <t>` · `/uw <t>` · `/sweeps` · `/odte` · `/winners`\n\n"
@@ -994,6 +995,18 @@ async def contracts_cmd(interaction: discord.Interaction, query: str, type: Opti
     if days:
         args += ["--days", str(days)]
     await _intel(interaction, *args)
+
+
+# One contract, typed the way Mike says it (2026-12-16): the Unusual Whales bot cards read by the nightly review,
+# the FlowGreeks / Firebase print tape, the live Robinhood quote and the stored open interest. No LLM.
+@tree.command(name="lookup", description="One option contract across the UW bot cards + FlowGreeks/Firebase, e.g. soxl 40c 1/15/27")
+@app_commands.describe(contract="ticker strike+c/p expiry, e.g. soxl 40c 1/15/27 (a ticker alone lists its contracts)",
+                       days="look back N days (default 14, max 60)")
+async def lookup_cmd(interaction: discord.Interaction, contract: str,
+                     days: Optional[app_commands.Range[int, 1, 60]] = None):
+    await interaction.response.defer(thinking=True)
+    args = [*(["--days", str(days)] if days else []), "--", *contract.split()]
+    await _send_lines(interaction, await asyncio.to_thread(_run_intel, args, 90, "pipeline.intel.contract_lookup"))
 
 
 _FLOW_TYPES = [app_commands.Choice(name=n, value=v) for n, v in (
