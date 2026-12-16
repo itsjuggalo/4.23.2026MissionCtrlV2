@@ -124,3 +124,20 @@ def test_required_read_that_is_usable_again_clears_its_missing_row(tmp_path, mon
     assert list(json.loads((md_dir / "state.json").read_text())) == ["other"]
     sg.read_state(f, "ops_15m", name="other", required=True, dry_run=True)      # a dry run clears nothing
     assert list(json.loads((md_dir / "state.json").read_text())) == ["other"]
+
+
+def test_rolling_tail_may_still_hold_the_prior_session_until_ten(tmp_path):
+    """09:30 bell: the first live row of the session cannot exist yet, so flow_live_last100.json ending on Friday is
+    expected (not 'missing data') until 10:00 ET; after that it must end today. A *_today.json still holding Friday's
+    rows after the open stays STALE (it was not reset)."""
+    fri = int(datetime(2026, 10, 23, 15, 59, tzinfo=ET).timestamp() * 1000)
+    tail = _w(tmp_path / "flow_live_last100.json", {str(fri): {"Time": fri}})
+    for hh, mm, ok in ((9, 30, True), (9, 59, True), (10, 1, False)):
+        now = datetime(2026, 10, 26, hh, mm, tzinfo=ET)
+        os.utime(tail, (now.timestamp() - 30,) * 2)
+        r = sg.read_state(tail, "flow_agg", now=now)
+        assert r.ok is ok, (hh, mm, r.status, r.reason)
+    now = datetime(2026, 10, 26, 9, 31, tzinfo=ET)
+    old = _w(tmp_path / "flow_alerts_today.json", {"X": {"alert": {"Time": fri}}})
+    os.utime(old, (now.timestamp() - 30,) * 2)
+    assert sg.read_state(old, "flow_agg", now=now).status == "STALE"

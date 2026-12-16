@@ -137,6 +137,15 @@ def day_check(p: Path, policy: str, doc: Any, now: Optional[datetime] = None) ->
         return "market calendar unavailable (day check fails closed)"
     newest, oldest = max(times).astimezone(ET), min(times).astimezone(ET)
     if newest.date() != day:
+        # The open's grace: until 10:00 ET the rolling tail cannot hold a row of the new session yet (the first print of
+        # the day may not have landed), so the prior session's newest row is expected, not missing data.
+        n_et = (now or datetime.now(ET)).astimezone(ET)
+        if p.name in FLOW_DAY_FILES and n_et.hour < 10 and n_et.date() == day:
+            try:
+                if newest.date() == _CLOCK.previous_trading_day(day):
+                    return None
+            except Exception:  # noqa: BLE001 — no calendar = no grace (fail closed)
+                pass
         return f"file's own newest row is {newest:%Y-%m-%d %H:%M} ET, not the {day} session"
     if p.name.endswith("_today.json") and oldest.date() != day:
         return f"file holds rows from {oldest:%Y-%m-%d} (not reset for the {day} session)"
