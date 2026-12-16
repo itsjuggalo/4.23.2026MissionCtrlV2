@@ -49,7 +49,9 @@ TABLES = [
     ("decipher_picks",       "created_at",   MH,  120, "run_decipher.sh; picks only when a candidate qualifies"),
     ("dossiers",             "ran_at",       MH,  26,  "desk-cycle floor 3/4"),
     ("insider_transactions", "fetched_at",   MH,  26,  "insiders_fetch.py 08/12/16 weekdays"),
-    ("institutional_holdings", "fetched_at", MH,  30,  "institutions_fetch.py 06:30 weekdays (13F content is quarterly by law — fetch cadence is what's graded)"),
+    # 2026-12-16: fetched_at only moves when a filer publishes a new quarter (the 06:30 run logs already_current otherwise);
+    # new 13F content lands ~every 90 days (45 days after quarter end), so 100 days = 2400 h.
+    ("institutional_holdings", "fetched_at", MH,  2400, "institutions_fetch.py 06:30 weekdays; 13F content is quarterly by law, new rows land ~4x a year"),
     ("lane_findings",        "ran_at",       MH,  26,  "desk-cycle floor 3 lanes"),
     ("macro_context",        "ran_at",       MH,  26,  "desk-cycle macro floor"),
     ("pipeline_metrics",     "collected_at", MH,  26,  "pipeline_metrics.py per desk cycle"),
@@ -89,14 +91,13 @@ H = str(Path.home())
 # Sun 08:15=14h), mtf_ta 2->18 (weekday 16:40->09:40=17h), sector_rotation 6->22 MH (14:00->10:00=20h),
 # decision_fundamentals 16->26 (weekend 05:30->05:30=24h), dph/psych_cards/replay_drills/markov_regime
 # ALL->MH (weekday-only crons).
+# 2026-12-16: market_regime, market_regime_BTC and daily_report left the list — regime_detector.py / daily_report.py have no
+# cron line and no PM2 process (files last written Oct 21-22), so they were STALE in every ping.
 # (label, path, mode, max_age_h, note)
 FILES = [
     ("unified_contracts_high_interest", f"{H}/.openclaw/workspace/directives/unified_contracts_high_interest.json", MH, 30, "high-interest contract feed -> /api/unified-contracts"),
     ("entry_radar",         f"{H}/.openclaw/workspace/directives/entry_radar.json",       ALL,  14, "entry radar feed — RTH premarket/hourly + after-hours/weekend refresh (2026-09-12)"),
     ("dashboard_data",      f"{H}/.openclaw/workspace/directives/dashboard_data.json",    MH,  26, "dashboard rollup"),
-    ("market_regime_BTC",   f"{H}/.openclaw/workspace/directives/market_regime_BTC.json", ALL, 10, "regime_detector.py every 4h"),
-    ("market_regime",       f"{H}/mission-control/signal-receiver/data/market_regime.json", ALL, 10, "regime_detector.py every 4h"),
-    ("daily_report",        f"{H}/mission-control/signal-receiver/data/daily_report.json", ALL, 30, "daily_report.py 23:55 daily"),
     ("spy_scalp_signal",    f"{H}/mission-control/signal-receiver/data/spy_scalp_signal.json", ALL, 4, "spy scalp feed — RTH ORB/VWAP engine + after-hours/weekend --prep mode (2026-09-12)"),
     ("desk2_weekend",       f"{H}/.openclaw/workspace/directives/desk2_weekend.json",        ALL, 60, "desk2 weekend review, Sat 11:00 + Sun 19:00 ET (2026-09-12)"),
     ("desk2_nollm",         f"{H}/.openclaw/workspace/directives/desk2_nollm.json",          MH,  26, "desk2 NO-LLM shadow ranked table, every cycle 9:37-15:37 ET weekdays (2026-09-13)"),
