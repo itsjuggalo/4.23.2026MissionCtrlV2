@@ -824,7 +824,7 @@ HELP_TEXT = (
     "`/levels <t>` computed levels + menu + hit rates (no AI) · `/dossier <t>` full dossier · `/pick <t>` action card\n"
     "`/flowpicks` ranked flow · `/signals` source liveness\n\n"
     "**🐳 Flow intel (instant, no AI)**\n"
-    "`/lookup <ticker> [type] [expiration] [strike] [days]` one contract: pick Call/Put, then an expiration and a strike from Robinhood's listed chain; shows UW bot cards + FlowGreeks/Firebase prints + live Robinhood quote + close/OI by session (a ticker alone lists its contracts) · "
+    "`/lookup <ticker> [strike] [type] [expiration] [days]` one contract, e.g. `soxl 40 Call 1/15/27`: the strike and expiration lists show only what Robinhood lists; shows UW bot cards + FlowGreeks/Firebase prints + live Robinhood quote + close/OI by session (a ticker alone lists its contracts) · "
     "`/contracts <ticker|company>` every contract seen across Firebase/flow/UW/scrapers/decipher · "
     "`/intel <t>` one-screen · `/flow [t] [type: all/huge/unusual/repeated/weekly/etf/live/other/fg2/tape] [channel] [min/max premium] [days]` · `/tide` · `/hot` · `/gex <t>` · `/oi <t>` · `/voloi <t>` (vol + OI changes: Robinhood, OCC, flow) · `/analyze <t>` (data pack + separate Claude / Codex / Grok / Rallies.ai reads) · `/iv <t>` · "
     "`/darkpool <t>` · `/uw <t>` · `/sweeps` · `/odte` · `/winners`\n\n"
@@ -998,9 +998,10 @@ async def contracts_cmd(interaction: discord.Interaction, query: str, type: Opti
 
 
 # One contract (Mike 2026-12-16): the Unusual Whales bot cards read by the nightly review, the FlowGreeks / Firebase
-# print tape, the live Robinhood quote and the stored open interest. No LLM. Type, expiration and strike are their
-# own fields: Call/Put is a fixed choice, and the expiration and strike lists show only what Robinhood's chain lists
-# for the ticker already typed, so a contract that does not exist cannot be picked. A typed value that is not listed
+# print tape, the live Robinhood quote and the stored open interest. No LLM. The fields run the way he says a
+# contract: ticker, strike, type, expiration ("soxl 40 call 1/15/27", 2026-12-16 04:06 ET). Call/Put is a fixed choice;
+# the strike list comes from Robinhood's chain and the expiration list shows only the expirations that list that
+# strike and side, so a contract that does not exist cannot be picked. A typed value that is not listed
 # is answered with the nearest ones that are (pipeline.intel.contract_lookup.check_listed).
 def _lookup_choices(kind: str, ns, current: str) -> list[dict]:
     ticker = (getattr(ns, "ticker", None) or "").strip()
@@ -1011,9 +1012,18 @@ def _lookup_choices(kind: str, ns, current: str) -> list[dict]:
         args += ["--type", ns.type]
     if kind == "strike" and getattr(ns, "expiration", None):
         args += [f"--exp={ns.expiration}"]
-    r = subprocess.run([INTEL_PY, "-m", "pipeline.intel.contract_lookup", *args, "--", *ticker.split()],
-                       capture_output=True, text=True, timeout=2.5, cwd=INTEL_CWD)   # Discord allows 3 s
-    return json.loads(r.stdout) if r.returncode == 0 else []
+    if kind == "expiry" and getattr(ns, "strike", None):
+        args += [f"--strike={ns.strike}"]
+    p = subprocess.Popen([INTEL_PY, "-m", "pipeline.intel.contract_lookup", *args, "--", *ticker.split()],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=INTEL_CWD)
+    try:
+        out, _ = p.communicate(timeout=2.5)                   # Discord allows 3 s
+    except subprocess.TimeoutExpired:
+        # a first read of a big chain can run longer: let it finish (it saves the list for 6 h), answer the next keystroke
+        import threading
+        threading.Thread(target=p.communicate, daemon=True).start()
+        return []
+    return json.loads(out) if p.returncode == 0 else []
 
 
 async def _lookup_ac(kind: str, interaction: discord.Interaction, current: str):
@@ -1033,16 +1043,16 @@ async def _ac_lookup_strike(interaction: discord.Interaction, current: str):
     return await _lookup_ac("strike", interaction, current)
 
 
-@tree.command(name="lookup", description="One option contract: UW bot cards + FlowGreeks/Firebase + Robinhood. Pick type, expiration, strike")
+@tree.command(name="lookup", description="One option contract: UW bot cards + FlowGreeks/Firebase + Robinhood. Ticker, strike, type, expiry")
 @app_commands.describe(ticker="ticker, e.g. SOXL (a ticker alone lists the contracts seen)",
+                       strike="strike, e.g. 40 (pick from the list; type to narrow)",
                        type="Call or Put",
-                       expiration="pick one of the expirations Robinhood lists (type to narrow, e.g. 1/15)",
-                       strike="pick one of the strikes listed for that expiration (type to narrow, e.g. 40)",
+                       expiration="pick one of the expirations Robinhood lists for that strike (type to narrow, e.g. 1/15)",
                        days="look back N days (default 14, max 60)")
 @app_commands.choices(type=[app_commands.Choice(name="Call", value="call"), app_commands.Choice(name="Put", value="put")])
 @app_commands.autocomplete(expiration=_ac_lookup_expiry, strike=_ac_lookup_strike)
-async def lookup_cmd(interaction: discord.Interaction, ticker: str, type: Optional[app_commands.Choice[str]] = None,
-                     expiration: Optional[str] = None, strike: Optional[str] = None,
+async def lookup_cmd(interaction: discord.Interaction, ticker: str, strike: Optional[str] = None,
+                     type: Optional[app_commands.Choice[str]] = None, expiration: Optional[str] = None,
                      days: Optional[app_commands.Range[int, 1, 60]] = None):
     await interaction.response.defer(thinking=True)
     args = [*(["--days", str(days)] if days else []), *(["--type", type.value] if type else []),
