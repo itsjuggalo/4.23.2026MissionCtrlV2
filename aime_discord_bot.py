@@ -824,7 +824,7 @@ HELP_TEXT = (
     "`/levels <t>` computed levels + menu + hit rates (no AI) · `/dossier <t>` full dossier · `/pick <t>` action card\n"
     "`/flowpicks` ranked flow · `/signals` source liveness\n\n"
     "**🐳 Flow intel (instant, no AI)**\n"
-    "`/lookup <ticker strike+c/p expiry>` one contract (e.g. `soxl 40c 1/15/27`): UW bot cards + FlowGreeks/Firebase prints + live Robinhood quote + OI by session · "
+    "`/lookup <ticker> [type] [expiration] [strike] [days]` one contract: pick Call/Put, then an expiration and a strike from Robinhood's listed chain; shows UW bot cards + FlowGreeks/Firebase prints + live Robinhood quote + close/OI by session (a ticker alone lists its contracts) · "
     "`/contracts <ticker|company>` every contract seen across Firebase/flow/UW/scrapers/decipher · "
     "`/intel <t>` one-screen · `/flow [t] [type: all/huge/unusual/repeated/weekly/etf/live/other/fg2/tape] [channel] [min/max premium] [days]` · `/tide` · `/hot` · `/gex <t>` · `/oi <t>` · `/voloi <t>` (vol + OI changes: Robinhood, OCC, flow) · `/analyze <t>` (data pack + separate Claude / Codex / Grok / Rallies.ai reads) · `/iv <t>` · "
     "`/darkpool <t>` · `/uw <t>` · `/sweeps` · `/odte` · `/winners`\n\n"
@@ -997,15 +997,57 @@ async def contracts_cmd(interaction: discord.Interaction, query: str, type: Opti
     await _intel(interaction, *args)
 
 
-# One contract, typed the way Mike says it (2026-12-16): the Unusual Whales bot cards read by the nightly review,
-# the FlowGreeks / Firebase print tape, the live Robinhood quote and the stored open interest. No LLM.
-@tree.command(name="lookup", description="One option contract across the UW bot cards + FlowGreeks/Firebase, e.g. soxl 40c 1/15/27")
-@app_commands.describe(contract="ticker strike+c/p expiry, e.g. soxl 40c 1/15/27 (a ticker alone lists its contracts)",
+# One contract (Mike 2026-12-16): the Unusual Whales bot cards read by the nightly review, the FlowGreeks / Firebase
+# print tape, the live Robinhood quote and the stored open interest. No LLM. Type, expiration and strike are their
+# own fields: Call/Put is a fixed choice, and the expiration and strike lists show only what Robinhood's chain lists
+# for the ticker already typed, so a contract that does not exist cannot be picked. A typed value that is not listed
+# is answered with the nearest ones that are (pipeline.intel.contract_lookup.check_listed).
+def _lookup_choices(kind: str, ns, current: str) -> list[dict]:
+    ticker = (getattr(ns, "ticker", None) or "").strip()
+    if not ticker:
+        return []
+    args = ["--choices", kind, f"--typed={current or ''}"]
+    if getattr(ns, "type", None) in ("call", "put"):
+        args += ["--type", ns.type]
+    if kind == "strike" and getattr(ns, "expiration", None):
+        args += [f"--exp={ns.expiration}"]
+    r = subprocess.run([INTEL_PY, "-m", "pipeline.intel.contract_lookup", *args, "--", *ticker.split()],
+                       capture_output=True, text=True, timeout=2.5, cwd=INTEL_CWD)   # Discord allows 3 s
+    return json.loads(r.stdout) if r.returncode == 0 else []
+
+
+async def _lookup_ac(kind: str, interaction: discord.Interaction, current: str):
+    try:
+        rows = await asyncio.to_thread(_lookup_choices, kind, interaction.namespace, current)
+    except Exception as e:  # noqa: BLE001 — an empty list leaves the field typeable; the command still checks it
+        print(f"[lookup] {kind} choices: {e.__class__.__name__}: {e}", flush=True)
+        rows = []
+    return [app_commands.Choice(name=str(r["name"])[:100], value=str(r["value"])[:100]) for r in rows[:25]]
+
+
+async def _ac_lookup_expiry(interaction: discord.Interaction, current: str):
+    return await _lookup_ac("expiry", interaction, current)
+
+
+async def _ac_lookup_strike(interaction: discord.Interaction, current: str):
+    return await _lookup_ac("strike", interaction, current)
+
+
+@tree.command(name="lookup", description="One option contract: UW bot cards + FlowGreeks/Firebase + Robinhood. Pick type, expiration, strike")
+@app_commands.describe(ticker="ticker, e.g. SOXL (a ticker alone lists the contracts seen)",
+                       type="Call or Put",
+                       expiration="pick one of the expirations Robinhood lists (type to narrow, e.g. 1/15)",
+                       strike="pick one of the strikes listed for that expiration (type to narrow, e.g. 40)",
                        days="look back N days (default 14, max 60)")
-async def lookup_cmd(interaction: discord.Interaction, contract: str,
+@app_commands.choices(type=[app_commands.Choice(name="Call", value="call"), app_commands.Choice(name="Put", value="put")])
+@app_commands.autocomplete(expiration=_ac_lookup_expiry, strike=_ac_lookup_strike)
+async def lookup_cmd(interaction: discord.Interaction, ticker: str, type: Optional[app_commands.Choice[str]] = None,
+                     expiration: Optional[str] = None, strike: Optional[str] = None,
                      days: Optional[app_commands.Range[int, 1, 60]] = None):
     await interaction.response.defer(thinking=True)
-    args = [*(["--days", str(days)] if days else []), "--", *contract.split()]
+    args = [*(["--days", str(days)] if days else []), *(["--type", type.value] if type else []),
+            *([f"--exp={expiration}"] if expiration else []), *([f"--strike={strike}"] if strike else []),
+            "--", *ticker.split()]
     await _send_lines(interaction, await asyncio.to_thread(_run_intel, args, 90, "pipeline.intel.contract_lookup"))
 
 
@@ -1333,7 +1375,7 @@ async def _ac_ticker(interaction: discord.Interaction, current: str):
 # attach to every ticker-arg command (param names differ per command)
 for _cmd, _param in ((ticker_cmd, "symbol"), (options_cmd, "ticker"), (levels_cmd, "ticker"),
                      (deck_cmd, "ticker"), (payoff_cmd, "ticker"), (watch_cmd, "ticker"),
-                     (unwatch_cmd, "ticker"), (intel_cmd, "ticker"), (contracts_cmd, "query"),
+                     (unwatch_cmd, "ticker"), (intel_cmd, "ticker"), (contracts_cmd, "query"), (lookup_cmd, "ticker"),
                      (flow_cmd, "ticker"), (gex_cmd, "ticker"), (oi_cmd, "ticker"), (iv_cmd, "ticker"),
                      (darkpool_cmd, "ticker"), (uw_cmd, "ticker"), (dossier_cmd, "ticker")):
     try:

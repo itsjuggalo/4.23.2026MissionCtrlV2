@@ -21,6 +21,7 @@ GREEN, RED, AMBER, BLUE = "#3fb950", "#f85149", "#d29922", "#58a6ff"
 _FD = "/usr/share/fonts/truetype/dejavu/"
 S = 2                      # supersample
 W, PADX, PAGE_H = 900, 22, 1000   # logical px
+STUB = 0.2                 # a last page under this share of a page is folded into pages up to this much taller
 FS = 14
 OUT = Path.home() / ".openclaw" / "workspace" / "charts"
 ET = ZoneInfo("America/New_York")
@@ -262,10 +263,20 @@ _NUM = re.compile(r"^[+\-−<>×~±]?\$?[\d,]*\.?\d+\s?(?:[KMB%×x]|sh)?$|^[—�
 _BARS = {"vol", "volume", "oi", "premium", "prem", "prints", "open interest"}
 
 
+SIDE_TONE = {"ASK": BLUE, "BID": AMBER, "MID": MUTED}
+
+
+def side_cell(c):
+    """A table cell that is only the trade's side (ASK / BID / MID) gets one fixed colour, so a side column reads at a
+    glance. Blue and amber on purpose: green and red stay reserved for calls/puts and up/down."""
+    t = (c or "").strip()
+    return [(t, SIDE_TONE[t], True)] if t in SIDE_TONE else None
+
+
 def a_table(header, rows, flex=None, bars=None, size=13, sub=None):
     """header [str], rows [[str]] -> [Atom] (header atom repeats on page breaks) or None if it cannot fit."""
     n, cp, hs = len(header), P(8), 12
-    cells = [[rich(c) for c in (r + [""] * n)[:n]] for r in rows]
+    cells = [[side_cell(c) or rich(c) for c in (r + [""] * n)[:n]] for r in rows]
     nat = [max([font(hs, True).getlength(header[j])] + [seg_w(r[j], size) for r in cells]) + 2 * cp for j in range(n)]
     right = [sum(bool(_NUM.match(r[j].lstrip("\x01grba").strip())) for r in rows if j < len(r)) >= 0.7 * max(1, len(rows)) for j in range(n)]
     over = sum(nat) - CW
@@ -412,6 +423,17 @@ def paginate(atoms, cap):
     return pages or [[]]
 
 
+def fold_stub(atoms, cap):
+    """Pages of at most `cap`, except that a last page holding only a few lines is avoided: when letting every page
+    run up to STUB taller needs fewer pages, that layout is used (one image instead of an image and a stub)."""
+    pages = paginate(atoms, cap)
+    if len(pages) > 1 and sum(a.h for a in pages[-1]) <= STUB * cap:
+        taller = paginate(atoms, int(cap * (1 + STUB)))
+        if len(taller) < len(pages):
+            return taller
+    return pages
+
+
 def _page(atoms, chip, title, meta, i, n, stamp, path):
     tl = wrap(rich(title, TXT, True), CW - P(8), 20)
     ml = wrap(rich(" · ".join(meta), MUTED), CW - P(8), 12) if meta and i == 1 else []
@@ -457,7 +479,7 @@ def render_cards(cmd_label, text, out_dir=OUT):
     text = text or "[empty]"
     links = [u for u in dict.fromkeys(re.findall(r"https?://[^\s>)]+", text)) if "." in u.split("//", 1)[1]][:5]   # a cut-off URL is not a link
     title, meta, blocks = parse(cmd_label, text)
-    pages = paginate(build(blocks), P(PAGE_H - 130))
+    pages = fold_stub(build(blocks), P(PAGE_H - 130))
     dt = datetime.now(ET)
     stamp = dt.strftime("%a %b ") + f"{dt.day}, {dt.year} {dt.hour % 12 or 12}:{dt:%M %p} ET"
     slug = re.sub(r"[^A-Za-z0-9]+", "_", cmd_label).strip("_")[:40] or "card"

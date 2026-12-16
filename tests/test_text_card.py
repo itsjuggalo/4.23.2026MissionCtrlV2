@@ -90,3 +90,51 @@ def test_bot_sends_cards_for_slash_commands_and_text_otherwise(tmp_path, monkeyp
     monkeypatch.setattr(bot, "CARDS_ON", True)
     monkeypatch.setattr(bot, "CARDS_OFF", {"flow"})                         # SYNTH_CARDS_OFF=flow
     assert bot._card_label(_I(cmd)) is None
+
+
+LOOKUP = """**SOXL 01/15/27 40C** · contract lookup · contract listed on Robinhood · last 14 days (since 12/02)
+**Live quote** · Robinhood, as of 2026-12-15 16:14:59 ET
+| Bid | Ask | Mark |
+| 2.62 | 2.95 | 2.79 |
+
+| SOXL price | Strike vs price |
+| $30.13 | 32.8% above the price (out of the money) |
+
+**Unusual Whales bot cards** · 2 rows · 9 review days stored
+| Time | Side | Premium |
+| 12/15 15:43:39 | MID | $9K |
+| 12/08 15:43:47 | ASK | $30K |
+By side: ASK $30K (1 row) · MID $9K (1 row) (the card's side label)
+"""
+
+
+def test_lookup_reply_becomes_tables_and_by_side_stays_a_line(tmp_path):
+    title, meta, blocks = text_card_parse.parse("/lookup soxl", LOOKUP)
+    assert title == "SOXL 01/15/27 40C" and "contract listed on Robinhood" in meta
+    tables = [b for b in blocks if b[0] == "table"]
+    assert [t[1] for t in tables] == [["Bid", "Ask", "Mark"], ["SOXL price", "Strike vs price"], ["Time", "Side", "Premium"]]
+    assert [b[1] for b in blocks if b[0] == "banner"] == ["Live quote", "Unusual Whales bot cards"]   # "By side" is not one
+    assert any(b[0] == "para" and "By side" in b[1] for b in blocks)
+    assert len(text_card.render_cards("/lookup soxl", LOOKUP, out_dir=tmp_path)["pngs"]) == 1
+
+
+def test_a_side_cell_has_one_fixed_colour_and_other_cells_do_not():
+    assert text_card.side_cell(" ASK ") == [("ASK", text_card.BLUE, True)]
+    assert text_card.side_cell("BID") == [("BID", text_card.AMBER, True)]
+    assert text_card.side_cell("MID")[0][1] == text_card.MUTED
+    assert text_card.side_cell("ASK SWEEP") is None and text_card.side_cell("ask") is None and text_card.side_cell("") is None
+
+
+def test_a_stub_last_page_is_folded_and_a_real_second_page_is_kept():
+    class A:
+        keep, head = False, None
+
+        def __init__(self, h):
+            self.h = h
+    rows = lambda n: [A(10) for _ in range(n)]  # noqa: E731
+    assert len(text_card.fold_stub(rows(10), 100)) == 1                 # fits
+    assert len(text_card.fold_stub(rows(11), 100)) == 1                 # one row over: folded into a taller page
+    assert len(text_card.fold_stub(rows(12), 100)) == 1                 # at the limit of the allowance
+    two = text_card.fold_stub(rows(15), 100)
+    assert [len(p) for p in two] == [10, 5]                             # half a page over: a real second page
+    assert [len(p) for p in text_card.fold_stub(rows(21), 100)] == [12, 9]   # 3 pages with a stub -> 2 taller pages
